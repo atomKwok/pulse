@@ -32,7 +32,7 @@ struct CodexHookTrustInspector {
         let terminator = HookTrustProcessTerminator(process: process)
 
         process.executableURL = executableURL
-        process.arguments = ["-s", "read-only", "-a", "untrusted", "app-server", "--stdio"]
+        process.arguments = ["-s", "read-only", "-a", "never", "app-server", "--stdio"]
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice

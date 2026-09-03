@@ -40,10 +40,10 @@ struct CodexUsageProbe: Sendable {
         let stdout = Pipe()
         let processTerminator = ProcessTerminator(process: process)
 
-        // Read-only, untrusted sandbox flags keep the spawned server inert;
-        // launching from the home directory avoids workspace-trust prompts.
+        // A read-only sandbox and noninteractive approval policy keep the
+        // background probe inert; launching from home avoids trust prompts.
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["-s", "read-only", "-a", "untrusted", "app-server"]
+        process.arguments = ["-s", "read-only", "-a", "never", "app-server"]
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
