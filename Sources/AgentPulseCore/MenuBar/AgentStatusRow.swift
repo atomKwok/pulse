@@ -6,10 +6,9 @@ struct AgentStatusRow: View {
     let availability: UsageAvailability
     let accent: Color
     let isAppUnavailable: Bool
-    let resize: () -> Void
     let openApp: () -> Void
-    @State private var expanded = false
-    @State private var limits = false
+    @Binding var expanded: Bool
+    @Binding var limits: Bool
 
     private var indicator: Color {
         switch snapshot.state {
@@ -96,7 +95,6 @@ struct AgentStatusRow: View {
     private func disclosure(_ title: String, _ binding: Binding<Bool>) -> some View {
         Button {
             binding.wrappedValue.toggle()
-            resize()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: binding.wrappedValue ? "chevron.down" : "chevron.right")

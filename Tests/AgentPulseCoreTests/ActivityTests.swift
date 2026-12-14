@@ -89,6 +89,10 @@ import Testing
 }
 
 @Suite struct PanelRenderingTests {
+    @MainActor @Test func sessionRowsReturnToTheirOriginalHeight() {
+        #expect(ActivityFixtures.stableDisclosureHeights())
+    }
+
     @MainActor @Test func compactPanel() async throws {
         #expect(try await ActivityFixtures.render())
     }

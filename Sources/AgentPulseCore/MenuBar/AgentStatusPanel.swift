@@ -11,6 +11,10 @@ struct AgentStatusPanel: View {
     var resize: () -> Void
     var dismiss: () -> Void
 
+    // Keep disclosures stable when ViewThatFits switches to its scrolling layout.
+    @State private var sessionsOpen: [AgentKind: Bool] = [:]
+    @State private var limitsOpen: [AgentKind: Bool] = [:]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
@@ -41,7 +45,13 @@ struct AgentStatusPanel: View {
         }
         .padding(16)
         .frame(width: 360)
+        .onChange(of: sessionsOpen) { _, _ in resize() }
+        .onChange(of: limitsOpen) { _, _ in resize() }
         .agentPulseFont(size: 13)
+    }
+
+    private func disclosure(_ values: Binding<[AgentKind: Bool]>, for agent: AgentKind) -> Binding<Bool> {
+        Binding(get: { values.wrappedValue[agent] ?? false }, set: { values.wrappedValue[agent] = $0 })
     }
 
     private var rows: some View {
@@ -56,10 +66,11 @@ struct AgentStatusPanel: View {
                     availability: usageStore.status(for: snapshot.agent).availability,
                     accent: appearance.color(for: snapshot.agent),
                     isAppUnavailable: appLauncher.unavailableAgents.contains(snapshot.agent),
-                    resize: resize,
                     openApp: {
                         openAgentApp(snapshot.agent)
-                    }
+                    },
+                    expanded: disclosure($sessionsOpen, for: snapshot.agent),
+                    limits: disclosure($limitsOpen, for: snapshot.agent)
                 )
             }
         }

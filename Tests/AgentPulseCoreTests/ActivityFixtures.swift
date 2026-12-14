@@ -97,3 +97,34 @@ extension ActivityFixtures {
         return image.width == 720 && image.height < 1300 && image.height > 440
     }
 }
+
+extension ActivityFixtures {
+    @MainActor static func stableDisclosureHeights() -> Bool {
+        for agent in AgentKind.allCases {
+            guard AgentPulseImages.symbol(for: agent) != nil else { return false }
+            let sessions = (0..<6).map {
+                Session(id: String($0), agent: agent, project: "Repo", cli: false,
+                        state: .idle, projectName: "Snowcap")
+            }
+            func row(_ expanded: Bool) -> some View {
+                AgentStatusRow(snapshot: AgentStatusSnapshot(agent: agent, sessions: sessions),
+                               usage: UsageStoreFixtures.usage(agent, fiveHour: 0, weekly: 40),
+                               availability: .available, accent: RGBColor.default(for: agent).color,
+                               isAppUnavailable: false, openApp: {},
+                               expanded: .constant(expanded), limits: .constant(false))
+                    .frame(width: 328)
+            }
+            let host = NSHostingController(rootView: row(false))
+            host.sizingOptions = []
+            let proposed = NSSize(width: 328, height: 10000)
+            let initial = host.sizeThatFits(in: proposed).height
+            for _ in 0..<5 {
+                host.rootView = row(true)
+                guard host.sizeThatFits(in: proposed).height > initial else { return false }
+                host.rootView = row(false)
+                guard host.sizeThatFits(in: proposed).height == initial else { return false }
+            }
+        }
+        return true
+    }
+}
