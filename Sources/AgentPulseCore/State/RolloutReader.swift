@@ -30,6 +30,8 @@ final class RolloutReader {
                 prior = nil
             }
         }
+        if prior == nil { cursors[url] = nil }
+        guard end > 0 else { return nil }
         let offset = max(prior?.offset ?? 0, end - 131072)
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }

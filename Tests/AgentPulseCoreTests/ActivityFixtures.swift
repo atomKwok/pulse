@@ -177,6 +177,12 @@ extension ActivityFixtures {
         try handle.close()
         guard reader.latest(url)?.state == .idle, reader.bytesRead == bytes + 12 + stop.utf8.count else { return false }
         try Data(start.utf8).write(to: url, options: .atomic)
-        return reader.latest(url)?.state == .working
+        guard reader.latest(url)?.state == .working else { return false }
+        let rewrite = try FileHandle(forWritingTo: url)
+        defer { try? rewrite.close() }
+        try rewrite.truncate(atOffset: 0)
+        guard reader.latest(url) == nil else { return false }
+        try rewrite.write(contentsOf: Data((stop + String(repeating: " ", count: 100)).utf8))
+        return reader.latest(url)?.state == .idle
     }
 }
