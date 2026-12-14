@@ -33,7 +33,6 @@ final class StatusItemController: NSObject {
         configureHotKey()
         bindUpdates()
         updateStatusItem()
-        presentSetupIfNeeded()
     }
 
     deinit {
@@ -279,6 +278,7 @@ final class StatusItemController: NSObject {
         // is a neutral custom click surface, so opening the panel never needs
         // to manipulate NSStatusBarButton's native selected state.
         panel.makeKeyAndOrderFront(nil)
+        runtime.usageStore.setVisible(true)
         startDismissMonitoring(for: presentationID)
     }
 
@@ -318,6 +318,7 @@ final class StatusItemController: NSObject {
         }
 
         popoverPanel?.orderOut(nil)
+        runtime.usageStore.setVisible(false)
         popoverPresentationID = nil
         stopDismissMonitoring()
     }
@@ -363,7 +364,7 @@ final class StatusItemController: NSObject {
 
     private func togglePinnedPanel() {
         if let pinnedPanel, pinnedPanel.isVisible {
-            pinnedPanel.orderOut(nil)
+            closePinnedPanel()
             return
         }
 
@@ -378,10 +379,12 @@ final class StatusItemController: NSObject {
         positionPinnedPanel(panel)
         NSApplication.shared.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        runtime.usageStore.setVisible(true)
     }
 
     private func closePinnedPanel() {
         pinnedPanel?.orderOut(nil)
+        runtime.usageStore.setVisible(false)
     }
 
     private func makePinnedPanel() -> PinnedOverlayPanel {
@@ -444,19 +447,10 @@ final class StatusItemController: NSObject {
         panel.setFrameOrigin(NSPoint(x: x, y: max(y, visibleFrame.minY + margin)))
     }
 
-    private func showSettingsWindow(shouldRefresh: Bool = true) {
+    private func showSettingsWindow() {
         closePopover()
         closePinnedPanel()
-        runtime.setup.markWelcomeSeen()
-
-        if shouldRefresh {
-            Task { [weak runtime] in
-                await runtime?.setup.refresh()
-            }
-        }
-
         if let window = settingsWindowController?.window {
-            runtime.setup.dismissCompletionNotice()
             window.makeKeyAndOrderFront(nil)
             NSApplication.shared.activate(ignoringOtherApps: true)
             return
@@ -465,7 +459,6 @@ final class StatusItemController: NSObject {
         let hostingController = NSHostingController(
             rootView: AgentPulseSettingsView(
                 runtime: runtime,
-                workflow: runtime.setup,
                 activeAgentSettings: runtime.activeAgentSettings,
                 notificationPreferences: runtime.notificationPreferences
             )
@@ -491,14 +484,7 @@ final class StatusItemController: NSObject {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    private func presentSetupIfNeeded() {
-        Task { [weak self] in
-            guard let self, await self.runtime.setup.prepareForLaunch() else {
-                return
-            }
-            self.showSettingsWindow(shouldRefresh: false)
-        }
-    }
+
 }
 
 private struct StatusItemVisualState: Equatable {

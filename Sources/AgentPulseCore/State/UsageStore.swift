@@ -1,39 +1,33 @@
 import Foundation
 
-/// Owns per-agent usage snapshots and keeps them fresh on a fixed-interval
-/// poll. Work-status tracking (hook events) is handled separately by
-/// `AgentStatusStore`; this store only concerns usage windows.
+/// Account refresh runs independently of session monitoring.
 @MainActor
 final class UsageStore: ObservableObject {
     @Published private(set) var snapshots: [AgentKind: AgentUsageSnapshot]
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var lastRefreshAttemptedAt: Date?
     @Published private(set) var isRefreshing = false
-    @Published private(set) var refreshInterval: UsageRefreshInterval
+    var refreshInterval: TimeInterval { visible ? 60 : 300 }
 
     private let probes: [AgentKind: any UsageProbing]
-    private let userDefaults: UserDefaults
     private let activeAgentsProvider: @MainActor () -> [AgentKind]
+    private var pollingEnabled = false
     private var refreshTask: Task<Void, Never>?
     private var refreshingAgents: Set<AgentKind> = []
     private var pendingRefreshAgents: Set<AgentKind> = []
     private var preservedFailureCounts: [AgentKind: Int] = [:]
-
-    private let refreshIntervalDefaultsKey = "usage.refreshInterval"
 
     init(
         probes: [AgentKind: any UsageProbing] = [
             .claude: ClaudeAccountUsage(),
             .codex: CodexUsageProbe(),
         ],
-        userDefaults: UserDefaults = .standard,
         activeAgentsProvider: @escaping @MainActor () -> [AgentKind] = {
             AgentKind.allCases
         },
         startRefreshLoop: Bool = true
     ) {
         self.probes = probes
-        self.userDefaults = userDefaults
         self.activeAgentsProvider = activeAgentsProvider
 
         var initial: [AgentKind: AgentUsageSnapshot] = [:]
@@ -42,11 +36,7 @@ final class UsageStore: ObservableObject {
         }
         self.snapshots = initial
 
-        self.refreshInterval = Self.loadRefreshInterval(
-            from: userDefaults,
-            key: refreshIntervalDefaultsKey
-        )
-
+        pollingEnabled = startRefreshLoop
         if startRefreshLoop {
             self.startRefreshLoop()
         }
@@ -66,15 +56,6 @@ final class UsageStore: ObservableObject {
 
     func status(for agent: AgentKind) -> AgentUsageStatus {
         UsageAvailabilityClassifier.status(for: snapshot(for: agent))
-    }
-
-    func setRefreshInterval(_ interval: UsageRefreshInterval) {
-        guard refreshInterval != interval else {
-            return
-        }
-        refreshInterval = interval
-        userDefaults.set(interval.rawValue, forKey: refreshIntervalDefaultsKey)
-        startRefreshLoop()
     }
 
     /// Triggers a one-off refresh. `.manual` re-resolves credentials from
@@ -155,6 +136,7 @@ final class UsageStore: ObservableObject {
 
         refreshingAgents = []
         isRefreshing = false
+        startRefreshLoop()
 
         let pendingAgents = activeAgentsProvider().filter {
             pendingRefreshAgents.contains($0)
@@ -165,30 +147,25 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    private func startRefreshLoop() {
-        refreshTask?.cancel()
-        refreshTask = Task { [weak self] in
-            await self?.refresh()
-            guard let self, self.refreshInterval != .manual else {
-                return
-            }
-            while !Task.isCancelled {
-                let seconds = self.refreshInterval.duration
-                try? await Task.sleep(for: .seconds(seconds))
-                guard !Task.isCancelled else { break }
-                await self.refresh()
-            }
-        }
+    @Published private var visible = false
+
+    func setVisible(_ value: Bool) {
+        guard value != visible else { return }
+        visible = value
+        startRefreshLoop()
     }
 
-    private static func loadRefreshInterval(from userDefaults: UserDefaults, key: String) -> UsageRefreshInterval {
-        guard let storedRawValue = userDefaults.object(forKey: key) as? NSNumber,
-              let interval = UsageRefreshInterval(rawValue: storedRawValue.intValue)
-        else {
-            userDefaults.set(UsageRefreshInterval.defaultValue.rawValue, forKey: key)
-            return .defaultValue
+    // Only cancel the sleep when visibility changes. A running probe can
+    // finish normally and schedule the next check at the new cadence.
+    private func startRefreshLoop() {
+        guard pollingEnabled else { return }
+        refreshTask?.cancel()
+        let delay = max(0, lastRefreshAttemptedAt.map { refreshInterval + $0.timeIntervalSinceNow } ?? 0)
+        refreshTask = Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard !Task.isCancelled, let self else { return }
+            self.refreshTask = nil
+            await self.refresh()
         }
-
-        return interval
     }
 }

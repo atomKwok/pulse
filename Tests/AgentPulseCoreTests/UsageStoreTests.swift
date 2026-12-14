@@ -5,22 +5,18 @@ import Testing
 @MainActor
 @Suite struct UsageStoreTests {
     @Test func freshStoreDefaultsToAutomaticPolling() {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
         let (store, _, _) = UsageStoreFixtures.makeStore(
             claude: [],
-            codex: [],
-            defaults: defaults
+            codex: []
         )
 
-        #expect(store.refreshInterval == .defaultValue)
+        #expect(store.refreshInterval == 300)
     }
 
     @Test func refreshPopulatesSnapshotsAndLastUpdated() async {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
         let (store, _, _) = UsageStoreFixtures.makeStore(
             claude: [UsageStoreFixtures.usage(.claude, fiveHour: 42, weekly: 67)],
-            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)],
-            defaults: defaults
+            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)]
         )
 
         await store.refresh()
@@ -32,11 +28,9 @@ import Testing
     }
 
     @Test func failedRefreshUpdatesAttemptButNotLastUpdated() async {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
         let (store, _, _) = UsageStoreFixtures.makeStore(
             claude: [UsageStoreFixtures.failure(.claude, message: "Claude credentials not found.")],
-            codex: [UsageStoreFixtures.failure(.codex, message: "codex is not installed or not on PATH.")],
-            defaults: defaults
+            codex: [UsageStoreFixtures.failure(.codex, message: "codex is not installed or not on PATH.")]
         )
 
         await store.refresh()
@@ -48,14 +42,12 @@ import Testing
     }
 
     @Test func transientFailureKeepsCachedNumbers() async {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
         let (store, _, _) = UsageStoreFixtures.makeStore(
             claude: [
                 UsageStoreFixtures.usage(.claude, fiveHour: 50, weekly: 60),
                 UsageStoreFixtures.failure(.claude, message: "Claude usage endpoint returned HTTP 429."),
             ],
-            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 10, weekly: 20)],
-            defaults: defaults
+            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 10, weekly: 20)]
         )
 
         await store.refresh()
@@ -66,14 +58,12 @@ import Testing
     }
 
     @Test func manualRefreshForcesCredentialRefreshAndClearsCache() async {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
         let (store, claudeProbe, _) = UsageStoreFixtures.makeStore(
             claude: [
                 UsageStoreFixtures.usage(.claude, fiveHour: 50, weekly: 60),
                 UsageStoreFixtures.failure(.claude, message: "Claude credentials not found."),
             ],
-            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 10, weekly: 20)],
-            defaults: defaults
+            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 10, weekly: 20)]
         )
 
         await store.refresh()
@@ -86,28 +76,18 @@ import Testing
         #expect(claudeProbe.manualTriggerCount == 1)
     }
 
-    @Test func refreshIntervalPersists() {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
-        let (store, _, _) = UsageStoreFixtures.makeStore(claude: [], codex: [], defaults: defaults)
-
-        store.setRefreshInterval(.tenMinutes)
-
-        #expect(store.refreshInterval == .tenMinutes)
-
-        let reloaded = UsageStore(
-            probes: [:],
-            userDefaults: defaults,
-            startRefreshLoop: false
-        )
-        #expect(reloaded.refreshInterval == .tenMinutes)
+    @Test func foregroundCadenceIsOneMinute() {
+        let (store, _, _) = UsageStoreFixtures.makeStore(claude: [], codex: [])
+        store.setVisible(true)
+        #expect(store.refreshInterval == 60)
+        store.setVisible(false)
+        #expect(store.refreshInterval == 300)
     }
 
     @Test func concurrentRefreshIsIgnoredWhileInFlight() async {
-        let defaults = UsageStoreFixtures.ephemeralDefaults()
         let (store, claudeProbe, _) = UsageStoreFixtures.makeStore(
             claude: [UsageStoreFixtures.usage(.claude, fiveHour: 42, weekly: 67)],
-            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)],
-            defaults: defaults
+            codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)]
         )
 
         async let first: Void = store.refresh()
@@ -125,7 +105,6 @@ import Testing
         let (store, claudeProbe, codexProbe) = UsageStoreFixtures.makeStore(
             claude: [UsageStoreFixtures.usage(.claude, fiveHour: 42, weekly: 67)],
             codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)],
-            defaults: defaults,
             activeAgentsProvider: { activeAgentSettings.activeAgents }
         )
 
@@ -143,7 +122,6 @@ import Testing
         let (store, claudeProbe, codexProbe) = UsageStoreFixtures.makeStore(
             claude: [UsageStoreFixtures.usage(.claude, fiveHour: 42, weekly: 67)],
             codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)],
-            defaults: defaults,
             activeAgentsProvider: { activeAgentSettings.activeAgents }
         )
 
@@ -163,7 +141,6 @@ import Testing
         let (store, claudeProbe, codexProbe) = UsageStoreFixtures.makeStore(
             claude: [UsageStoreFixtures.usage(.claude, fiveHour: 42, weekly: 67)],
             codex: [UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)],
-            defaults: defaults,
             activeAgentsProvider: { activeAgentSettings.activeAgents },
             claudeFetchDelayNanoseconds: 50_000_000
         )
