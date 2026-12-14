@@ -8,6 +8,9 @@ enum RefreshTrigger: Sendable {
 enum UsageWindowKind: String, Sendable {
     case fiveHour = "5h"
     case weekly = "Week"
+    case opus = "Opus · Week"
+    case sonnet = "Sonnet · Week"
+    case individual = "Individual"
 }
 
 struct UsageWindow: Identifiable, Sendable, Equatable {
@@ -16,7 +19,8 @@ struct UsageWindow: Identifiable, Sendable, Equatable {
     var resetsAt: Date?
     var message: String?
 
-    var id: String { kind.rawValue }
+    var label: String? = nil
+    var id: String { label ?? kind.rawValue }
 
     static func placeholder(_ kind: UsageWindowKind, message: String = "Loading…") -> UsageWindow {
         UsageWindow(kind: kind, usedPercentage: nil, resetsAt: nil, message: message)
@@ -28,6 +32,11 @@ struct AgentUsageSnapshot: Sendable, Equatable {
     var fiveHour: UsageWindow
     var weekly: UsageWindow
     var detail: String?
+    var additional: [UsageWindow] = []
+
+    var windows: [UsageWindow] {
+        ([fiveHour, weekly] + additional).filter { $0.usedPercentage != nil }
+    }
 
     static func loading(_ agent: AgentKind) -> AgentUsageSnapshot {
         AgentUsageSnapshot(

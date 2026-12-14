@@ -23,7 +23,7 @@ final class UsageStore: ObservableObject {
 
     init(
         probes: [AgentKind: any UsageProbing] = [
-            .claude: ClaudeUsageProbe(),
+            .claude: ClaudeAccountUsage(),
             .codex: CodexUsageProbe(),
         ],
         userDefaults: UserDefaults = .standard,

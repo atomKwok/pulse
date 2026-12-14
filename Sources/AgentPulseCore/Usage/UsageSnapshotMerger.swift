@@ -41,7 +41,7 @@ enum UsageSnapshotMerger {
     }
 
     static func hasUsageData(_ snapshot: AgentUsageSnapshot) -> Bool {
-        snapshot.fiveHour.usedPercentage != nil || snapshot.weekly.usedPercentage != nil
+        !snapshot.windows.isEmpty
     }
 
     private static func shouldPreserve(

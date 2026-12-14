@@ -63,22 +63,7 @@ final class ClaudeUsageProbe: @unchecked Sendable {
                 }
             }
 
-            return AgentUsageSnapshot(
-                agent: .claude,
-                fiveHour: UsageWindow(
-                    kind: .fiveHour,
-                    usedPercentage: usage.fiveHour?.utilization,
-                    resetsAt: Self.parseISODate(usage.fiveHour?.resetsAt),
-                    message: usage.fiveHour == nil ? "No 5h limit returned." : nil
-                ),
-                weekly: UsageWindow(
-                    kind: .weekly,
-                    usedPercentage: usage.sevenDay?.utilization,
-                    resetsAt: Self.parseISODate(usage.sevenDay?.resetsAt),
-                    message: usage.sevenDay == nil ? "No weekly limit returned." : nil
-                ),
-                detail: credentials.oauth.subscriptionType.map(Self.formatSubscriptionType(_:))
-            )
+            return usage.snapshot(plan: credentials.oauth.subscriptionType.map(Self.formatSubscriptionType(_:)))
         } catch {
             return .failure(.claude, message: error.localizedDescription)
         }
@@ -267,10 +252,14 @@ struct ClaudeAPIClient: Sendable {
 struct ClaudeUsageResponse: Decodable, Sendable {
     let fiveHour: ClaudeQuotaData?
     let sevenDay: ClaudeQuotaData?
+    let opus: ClaudeQuotaData?
+    let sonnet: ClaudeQuotaData?
 
     enum CodingKeys: String, CodingKey {
         case fiveHour = "five_hour"
         case sevenDay = "seven_day"
+        case opus = "seven_day_opus"
+        case sonnet = "seven_day_sonnet"
     }
 }
 
