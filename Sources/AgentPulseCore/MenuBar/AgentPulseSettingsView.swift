@@ -70,6 +70,7 @@ struct AgentPulseSettingsView: View {
                 case "About":
                     Text("Agent Pulse " + AgentPulseVersion.current).agentPulseFont(size: 18)
                     Text("Menu bar session activity and account usage for macOS.")
+                    UpdateSettings(service: runtime.updates)
                     if let url = Bundle.main.url(forResource: "OFL", withExtension: "txt") {
                         Button("Bricolage Grotesque license") { NSWorkspace.shared.open(url) }
                     }

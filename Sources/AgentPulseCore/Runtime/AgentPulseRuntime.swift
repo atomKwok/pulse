@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class AgentPulseRuntime: NSObject, ObservableObject {
     let health = MonitorHealth()
+    let updates = UpdateService()
     let store = AgentStatusStore()
     let usageStore: UsageStore
     let activeAgentSettings: ActiveAgentSettings
