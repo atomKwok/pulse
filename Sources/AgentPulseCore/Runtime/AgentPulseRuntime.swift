@@ -11,7 +11,6 @@ final class AgentPulseRuntime: ObservableObject {
     let hotkeySettings: HotkeySettings
     let notificationPreferences: NotificationPreferences
     let appLauncher = AgentAppLauncher()
-    lazy var setup = SetupWorkflow.live(runtime: self)
 
     @Published private(set) var serverStatus = "Starting local server..."
 
@@ -101,7 +100,6 @@ final class AgentPulseRuntime: ObservableObject {
             if !newlyActive.isEmpty {
                 await usageStore.refresh(agents: newlyActive)
             }
-            await setup.refresh()
         }
     }
 
