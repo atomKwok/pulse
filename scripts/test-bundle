@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+app="dist/Agent Pulse.app"
+scripts/check-bundle "$app"
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+ditto "$app" "$temp/broken.app"
+mv "$temp/broken.app/Contents/Resources/claude-logo.svg" "$temp/icon"
+if scripts/check-bundle "$temp/broken.app" >/dev/null 2>&1; then
+  echo "Missing asset accepted" >&2
+  exit 1
+fi
+if BUILD_NUMBER=invalid scripts/build-app-bundle >/dev/null 2>&1; then
+  echo "Invalid build number accepted" >&2
+  exit 1
+fi
+scripts/check-bundle "$app"

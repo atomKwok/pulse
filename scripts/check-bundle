@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+app="${1:-dist/Agent Pulse.app}"
+contents="$app/Contents"
+plist="$contents/Info.plist"
+bin="$contents/MacOS/Agent Pulse"
+plutil -lint "$plist"
+test "$(plutil -extract CFBundleExecutable raw "$plist")" = "Agent Pulse"
+test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.martinbhatta.agent-pulse
+test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$(tr -d '[:space:]' < "$(dirname "$0")/../VERSION")"
+test -x "$bin"
+test ! -e "$contents/Helpers"
+for name in AgentPulse.icns agent-pulse-icon.svg agent-pulse-menubar.svg \
+    claude-logo.svg codex-logo.svg BricolageGrotesque-{Bold,Medium}.ttf OFL.txt; do
+  if [[ ! -s "$contents/Resources/$name" ]]; then
+    echo "Missing resource $name" >&2
+    exit 1
+  fi
+done
+if [[ "${UNIVERSAL:-0}" = 1 ]]; then
+  lipo "$bin" -verify_arch x86_64 arm64
+fi
+codesign --verify --strict --deep "$app"
+codesign -dv --verbose=4 "$app" 2>&1 | grep 'flags=.*runtime' >/dev/null
