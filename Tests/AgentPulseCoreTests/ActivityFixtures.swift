@@ -186,3 +186,19 @@ extension ActivityFixtures {
         return reader.latest(url)?.state == .idle
     }
 }
+
+extension ActivityFixtures {
+    static func displayChecks() -> Bool {
+        for screen in [CGRect(x: -1920, y: 0, width: 1920, height: 1080),
+                       CGRect(x: 0, y: -800, width: 1200, height: 800),
+                       CGRect(x: 1512, y: 0, width: 1200, height: 1920)] {
+            let anchor = CGPoint(x: screen.midX, y: screen.maxY - 20)
+            let small = PanelBounds.frame(size: CGSize(width: 360, height: 400), topLeft: anchor, visible: screen)
+            let large = PanelBounds.frame(size: CGSize(width: 360, height: 600), topLeft: anchor, visible: screen)
+            guard small.maxY == large.maxY, small.minX == large.minX, screen.contains(large) else { return false }
+            let moved = PanelBounds.frame(size: CGSize(width: 360, height: 600), topLeft: .zero, visible: screen)
+            guard screen.contains(moved) else { return false }
+        }
+        return true
+    }
+}
