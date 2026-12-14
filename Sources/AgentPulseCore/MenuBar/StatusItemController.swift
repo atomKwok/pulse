@@ -19,6 +19,7 @@ final class StatusItemController: NSObject {
     private var appResignObserver: NSObjectProtocol?
     private var popoverPresentationID: UUID?
     private var isStatusItemUpdatePending = false
+    private var lastLayout: [PanelLayout] = []
     private var renderedStatusItemState: StatusItemVisualState?
 
     init(runtime: AgentPulseRuntime) {
@@ -108,6 +109,7 @@ final class StatusItemController: NSObject {
             runtime.usageStore.objectWillChange,
             runtime.appearance.objectWillChange,
             runtime.activeAgentSettings.objectWillChange,
+            runtime.appLauncher.objectWillChange,
         ] {
             publisher
                 .sink { [weak self] _ in
@@ -147,7 +149,16 @@ final class StatusItemController: NSObject {
             }
             self.isStatusItemUpdatePending = false
             self.updateStatusItem()
-            self.resizeVisibleSurfaces()
+            let layout = self.runtime.activeAgentSettings.activeAgents.map { agent in
+                PanelLayout(agent: agent,
+                    count: min(4, self.runtime.store.snapshots[agent]?.sessions.count ?? 0),
+                    usage: self.runtime.usageStore.snapshot(for: agent),
+                    unavailable: self.runtime.appLauncher.unavailableAgents.contains(agent))
+            }
+            if layout != self.lastLayout {
+                self.lastLayout = layout
+                self.resizeVisibleSurfaces()
+            }
         }
     }
 
@@ -437,6 +448,13 @@ final class StatusItemController: NSObject {
     }
 
 
+}
+
+private struct PanelLayout: Equatable {
+    let agent: AgentKind
+    let count: Int
+    let usage: AgentUsageSnapshot
+    let unavailable: Bool
 }
 
 private struct StatusItemVisualState: Equatable {
