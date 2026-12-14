@@ -29,9 +29,8 @@ jobs:
         run: scripts/test
 
       - name: Check application bundle
+        env:
+          UNIVERSAL: "1"
         run: |
           scripts/build-app-bundle
-          app="dist/Agent Pulse.app"
-          plutil -lint "$app/Contents/Info.plist"
-          codesign --verify --deep --strict "$app"
-          test -x "$app/Contents/MacOS/Agent Pulse"
+          scripts/test-bundle
