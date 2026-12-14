@@ -125,3 +125,9 @@ import Testing
         #expect(!usage.sleeping)
     }
 }
+
+@Suite struct RolloutTests {
+    @Test func handlesAppendsPartialRecordsAndReplacement() throws {
+        #expect(try ActivityFixtures.incrementalReads())
+    }
+}

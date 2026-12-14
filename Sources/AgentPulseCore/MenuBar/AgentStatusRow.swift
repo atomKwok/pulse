@@ -68,26 +68,7 @@ struct AgentStatusRow: View {
                 }
             }
             if expanded && !snapshot.sessions.isEmpty {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(snapshot.sessions) { item in
-                            HStack(spacing: 5) {
-                                Text(item.project.isEmpty ? "Untitled" : item.project)
-                                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 90, alignment: .leading)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                Text("· " + item.source).foregroundStyle(.secondary).fixedSize()
-                                if let name = item.displayName {
-                                    Text("·").foregroundStyle(.secondary)
-                                    Text(name).lineLimit(1)
-                                }
-                                Spacer(minLength: 0)
-                                Text(item.state.displayName).foregroundStyle(.secondary).fixedSize()
-                            }
-                            .frame(height: 25)
-                            .help(item.rowLabel)
-                        }
-                    }
-                }.frame(height: CGFloat(min(snapshot.sessions.count, 4)) * 25)
+                SessionList(sessions: snapshot.sessions).equatable()
             }
         }.agentPulseFont(size: 12)
     }
@@ -102,5 +83,33 @@ struct AgentStatusRow: View {
                 Text(title)
             }
         }.buttonStyle(.plain).foregroundStyle(.secondary)
+    }
+}
+
+
+private struct SessionList: View, Equatable {
+    let sessions: [Session]
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(sessions) { item in
+                    HStack(spacing: 5) {
+                        Text(item.project.isEmpty ? "Untitled" : item.project)
+                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 90, alignment: .leading)
+                            .fixedSize(horizontal: true, vertical: false)
+                        Text("· " + item.source).foregroundStyle(.secondary).fixedSize()
+                        if let name = item.displayName {
+                            Text("·").foregroundStyle(.secondary)
+                            Text(name).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        Text(item.state.displayName).foregroundStyle(.secondary).fixedSize()
+                    }
+                    .frame(height: 25)
+                    .help(item.rowLabel)
+                }
+            }
+        }.frame(height: CGFloat(min(sessions.count, 4)) * 25)
     }
 }

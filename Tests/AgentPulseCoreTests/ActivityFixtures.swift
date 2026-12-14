@@ -157,3 +157,32 @@ extension ActivityFixtures {
         return live.first?.pid == getpid() && grace.count == 1 && gone.isEmpty && restarted.count == 1
     }
 }
+
+extension ActivityFixtures {
+    static func incrementalReads() throws -> Bool {
+        let reader = RolloutReader()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let start = #"{"payload":{"type":"task_started"}}"# + "\n"
+        let stop = #"{"payload":{"type":"task_complete"}}"# + "\n"
+        try Data(start.utf8).write(to: url)
+        guard reader.latest(url)?.state == .working else { return false }
+        let bytes = reader.bytesRead
+        guard reader.latest(url)?.state == .working, reader.bytesRead == bytes else { return false }
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(stop.prefix(12).utf8))
+        guard reader.latest(url)?.state == .working else { return false }
+        try handle.write(contentsOf: Data(stop.dropFirst(12).utf8))
+        try handle.close()
+        guard reader.latest(url)?.state == .idle, reader.bytesRead == bytes + 12 + stop.utf8.count else { return false }
+        try Data(start.utf8).write(to: url, options: .atomic)
+        guard reader.latest(url)?.state == .working else { return false }
+        let rewrite = try FileHandle(forWritingTo: url)
+        defer { try? rewrite.close() }
+        try rewrite.truncate(atOffset: 0)
+        guard reader.latest(url) == nil else { return false }
+        try rewrite.write(contentsOf: Data((stop + String(repeating: " ", count: 100)).utf8))
+        return reader.latest(url)?.state == .idle
+    }
+}
