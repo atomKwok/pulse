@@ -10,6 +10,15 @@ enum AgentPulseImages {
         )
     }
 
+    private static let symbols = Dictionary(uniqueKeysWithValues: AgentKind.allCases.compactMap { agent in
+        resourceImage(named: agent.rawValue + "-logo", extension: "svg", size: NSSize(width: 64, height: 64))
+            .map { (agent, $0) }
+    })
+
+    static func symbol(for agent: AgentKind) -> NSImage? {
+        symbols[agent]
+    }
+
     private static func resourceImage(
         named name: String,
         extension fileExtension: String,

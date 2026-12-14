@@ -6,10 +6,9 @@ struct AgentStatusRow: View {
     let availability: UsageAvailability
     let accent: Color
     let isAppUnavailable: Bool
-    let resize: () -> Void
     let openApp: () -> Void
-    @State private var expanded = false
-    @State private var limits = false
+    @Binding var expanded: Bool
+    @Binding var limits: Bool
 
     private var indicator: Color {
         switch snapshot.state {
@@ -24,11 +23,17 @@ struct AgentStatusRow: View {
             HStack(spacing: 9) {
                 Button(action: openApp) {
                     HStack(spacing: 7) {
-                        Text(snapshot.agent.pillLabel)
-                            .agentPulseFont(size: 15)
-                            .foregroundStyle(.black)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(accent)
                             .frame(width: 32, height: 32)
-                            .background(accent.gradient, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay {
+                                if let symbol = AgentPulseImages.symbol(for: snapshot.agent) {
+                                    Image(nsImage: symbol).resizable().scaledToFit().padding(5)
+                                } else {
+                                    Text(snapshot.agent.pillLabel).agentPulseFont(size: 15).foregroundStyle(.white)
+                                }
+                            }
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(snapshot.agent.displayName).agentPulseFont(size: 15)
                             if let plan = usage.detail, !plan.isEmpty {
@@ -66,12 +71,20 @@ struct AgentStatusRow: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(snapshot.sessions) { item in
-                            HStack {
-                                Text(item.project.isEmpty ? "Untitled" : item.project).lineLimit(1).truncationMode(.middle)
-                                Text(item.source).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(item.state.displayName).foregroundStyle(.secondary)
-                            }.frame(height: 25)
+                            HStack(spacing: 5) {
+                                Text(item.project.isEmpty ? "Untitled" : item.project)
+                                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 90, alignment: .leading)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Text("· " + item.source).foregroundStyle(.secondary).fixedSize()
+                                if let name = item.displayName {
+                                    Text("·").foregroundStyle(.secondary)
+                                    Text(name).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Text(item.state.displayName).foregroundStyle(.secondary).fixedSize()
+                            }
+                            .frame(height: 25)
+                            .help(item.rowLabel)
                         }
                     }
                 }.frame(height: CGFloat(min(snapshot.sessions.count, 4)) * 25)
@@ -82,7 +95,6 @@ struct AgentStatusRow: View {
     private func disclosure(_ title: String, _ binding: Binding<Bool>) -> some View {
         Button {
             binding.wrappedValue.toggle()
-            resize()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: binding.wrappedValue ? "chevron.down" : "chevron.right")

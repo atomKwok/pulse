@@ -10,7 +10,7 @@ struct MenuBarPillsContent: View {
     let labelSectionWidth: CGFloat
     let usageSectionWidth: CGFloat
 
-    static let fontSize: CGFloat = 11
+    static let fontSize: CGFloat = 12
     private let pillHeight: CGFloat = 18
     private let pillSpacing: CGFloat = 6
 
@@ -24,30 +24,23 @@ struct MenuBarPillsContent: View {
     }
 
     private func pillView(_ pill: MenuBarPill) -> some View {
-        HStack(spacing: 0) {
+        let accent = brandColor(pill.agent)
+        let status = AgentPulseColors.pillStatusFill(for: pill.state, brand: accent)
+        return HStack(spacing: 0) {
             section(pill.label, width: labelSectionWidth)
-                .foregroundStyle(pill.state == .idle ? Color.white : .black)
-                .background(AgentPulseColors.pillStatusFill(for: pill.state, brand: brandColor(pill.agent)))
+                .background(status)
             section(pill.usageText, width: usageSectionWidth)
-                .foregroundStyle(ink(on: brandColor(pill.agent)))
-                .background(brandColor(pill.agent))
         }
+        .background(accent)
         .clipShape(Capsule(style: .continuous))
-    }
-
-    private func ink(on tint: Color) -> Color {
-        let color = RGBColor(color: tint)
-        func channel(_ x: Double) -> Double {
-            x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
-        }
-        let brightness = 0.2126 * channel(color.red) + 0.7152 * channel(color.green) + 0.0722 * channel(color.blue)
-        return brightness < 0.179 ? .white : .black
     }
 
     private func section(_ text: String, width: CGFloat) -> some View {
         Text(text)
             .agentPulseFont(size: Self.fontSize, weight: .bold)
             .monospacedDigit()
+            .foregroundStyle(.white)
+            .shadow(color: .black.opacity(0.22), radius: 0.5, y: 0.5)
             .frame(width: width, height: pillHeight)
     }
 }

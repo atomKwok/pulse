@@ -21,7 +21,18 @@ struct Session: Equatable, Identifiable, Sendable {
     var state: AgentState
     var turn: String?
     var interrupted = false
+    var projectName: String?
+    var sessionName: String?
     var source: String { cli ? "CLI" : "Desktop" }
+
+    var displayName: String? {
+        [projectName, sessionName].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty && $0.caseInsensitiveCompare(project) != .orderedSame }
+    }
+
+    var rowLabel: String {
+        [project.isEmpty ? "Untitled" : project, source, displayName].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 struct AgentStatusSnapshot: Identifiable, Equatable {

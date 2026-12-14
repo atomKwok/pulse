@@ -71,7 +71,12 @@ final class StatusItemController: NSObject {
             openSettings: { [weak self] in
                 self?.showSettingsWindow()
             },
-            resize: { [weak self] in self?.scheduleActiveAgentUpdate() },
+            resize: { [weak self] in
+                // Keep the old content onscreen until the disclosure and frame change can flush together.
+                if let panel = self?.popoverPanel, panel.isVisible { panel.disableScreenUpdatesUntilFlush() }
+                if let panel = self?.pinnedPanel, panel.isVisible { panel.disableScreenUpdatesUntilFlush() }
+                self?.resizeVisibleSurfaces()
+            },
             dismiss: dismiss
         )
     }
@@ -102,6 +107,7 @@ final class StatusItemController: NSObject {
             runtime.store.objectWillChange,
             runtime.usageStore.objectWillChange,
             runtime.appearance.objectWillChange,
+            runtime.activeAgentSettings.objectWillChange,
         ] {
             publisher
                 .sink { [weak self] _ in
@@ -109,31 +115,24 @@ final class StatusItemController: NSObject {
                 }
                 .store(in: &cancellables)
         }
-
-        runtime.activeAgentSettings.objectWillChange
-            .sink { [weak self] _ in
-                self?.scheduleActiveAgentUpdate()
-            }
-            .store(in: &cancellables)
-    }
-
-    private func scheduleActiveAgentUpdate() {
-        scheduleStatusItemUpdate()
     }
 
     private func resizeVisibleSurfaces() {
-        if let popoverPanel, popoverPanel.isVisible {
-            popoverPanel.setContentSize(dropdownContentSize(for: popoverHostingController))
-            positionPopoverPanel(popoverPanel)
+        if let panel = popoverPanel, panel.isVisible {
+            positionPopoverPanel(panel, size: dropdownContentSize(for: popoverHostingController))
         }
-        if let pinnedPanel, pinnedPanel.isVisible {
+        if let panel = pinnedPanel, panel.isVisible {
             let size = dropdownContentSize(for: pinnedHostingController)
-            if pinnedPanel.frame.size != size {
-                let top = pinnedPanel.frame.maxY
-                pinnedPanel.setContentSize(size)
-                pinnedPanel.setFrameTopLeftPoint(NSPoint(x: pinnedPanel.frame.minX, y: top))
-            }
+            let frame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height,
+                               width: size.width, height: size.height)
+            applyFrame(frame, to: panel)
         }
+    }
+
+    // Changing size first would briefly move the top edge of a bottom-anchored AppKit window.
+    private func applyFrame(_ frame: NSRect, to panel: NSPanel) {
+        guard panel.frame != frame else { return }
+        panel.setFrame(frame, display: true, animate: false)
     }
 
     private func scheduleStatusItemUpdate() {
@@ -192,7 +191,7 @@ final class StatusItemController: NSObject {
 
     @discardableResult
     private func renderPills(_ state: StatusItemVisualState, into statusItemView: NSStatusBarButton) -> Bool {
-        let measuringFont = AgentPulseFont.nsFont(size: MenuBarPillsContent.fontSize, weight: .semibold)
+        let measuringFont = AgentPulseFont.nsFont(size: MenuBarPillsContent.fontSize, weight: .bold)
         let widths = MenuBarPillLayout.sectionWidths(pills: state.pills) { text in
             (text as NSString).size(withAttributes: [.font: measuringFont]).width
         }
@@ -228,8 +227,7 @@ final class StatusItemController: NSObject {
         popoverPanel = panel
         let presentationID = UUID()
         popoverPresentationID = presentationID
-        panel.setContentSize(dropdownContentSize(for: popoverHostingController))
-        positionPopoverPanel(panel)
+        positionPopoverPanel(panel, size: dropdownContentSize(for: popoverHostingController))
         panel.makeKeyAndOrderFront(nil)
         runtime.usageStore.setVisible(true)
         startDismissMonitoring(for: presentationID)
@@ -262,7 +260,7 @@ final class StatusItemController: NSObject {
 
         let fitted = hostingController.sizeThatFits(in: NSSize(width: width, height: 10_000))
         let maxHeight = (NSScreen.main?.visibleFrame.height ?? 800) - 20
-        return NSSize(width: width, height: min(max(fitted.height, 200), maxHeight))
+        return NSSize(width: width, height: min(max(ceil(fitted.height), 200), maxHeight))
     }
 
     private func closePopover(presentationID: UUID? = nil) {
@@ -386,18 +384,19 @@ final class StatusItemController: NSObject {
         panel.setFrameOrigin(NSPoint(x: x, y: max(y, visibleFrame.minY + margin)))
     }
 
-    private func positionPopoverPanel(_ panel: NSPanel) {
+    private func positionPopoverPanel(_ panel: NSPanel, size: NSSize) {
         guard let statusItemFrame = statusItemFrameOnScreen() else {
+            panel.setContentSize(size)
             panel.center()
             return
         }
 
-        let size = panel.frame.size
         let visibleFrame = statusItemFrame.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
         let margin: CGFloat = 8
         let x = min(max(statusItemFrame.frame.midX - size.width / 2, visibleFrame.minX + margin), visibleFrame.maxX - size.width - margin)
         let y = min(statusItemFrame.frame.minY - size.height, visibleFrame.maxY - size.height)
-        panel.setFrameOrigin(NSPoint(x: x, y: max(y, visibleFrame.minY + margin)))
+        let origin = NSPoint(x: x, y: max(y, visibleFrame.minY + margin))
+        applyFrame(NSRect(origin: origin, size: size), to: panel)
     }
 
     private func showSettingsWindow() {

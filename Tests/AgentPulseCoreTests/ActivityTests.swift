@@ -6,9 +6,18 @@ import Testing
         let session = try ActivityFixtures.claude("busy")
         #expect(session.cli)
         #expect(session.project == "project")
+        #expect(session.rowLabel == "project · CLI · Review")
         #expect(session.state == .working)
         #expect(try ActivityFixtures.claude("waiting").state == .waiting)
         #expect(try ActivityFixtures.claude("idle").state == .idle)
+    }
+
+    @Test func sessionNamesPreferDistinctProjectNames() throws {
+        let rows = try #require(try ActivityFixtures.indexed(named: true))
+        #expect(rows.first { !$0.cli }?.rowLabel == "Repo · Desktop · Snowcap")
+        #expect(rows.first { $0.cli }?.rowLabel == "one · CLI · Review")
+        let unnamed = Session(id: "a", agent: .claude, project: "Repo", cli: false, state: .idle, projectName: "repo")
+        #expect(unnamed.rowLabel == "Repo · Desktop")
     }
 
     @Test func latestTurnWins() throws {
@@ -80,6 +89,10 @@ import Testing
 }
 
 @Suite struct PanelRenderingTests {
+    @MainActor @Test func sessionRowsReturnToTheirOriginalHeight() {
+        #expect(ActivityFixtures.stableDisclosureHeights())
+    }
+
     @MainActor @Test func compactPanel() async throws {
         #expect(try await ActivityFixtures.render())
     }
