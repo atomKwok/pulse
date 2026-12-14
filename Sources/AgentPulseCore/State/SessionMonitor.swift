@@ -10,7 +10,7 @@ actor SessionMonitor {
     private var previousStamp: [Date?] = []
     private var lastScan = Date.distantPast
     private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
-    private var writerChecks: [String: (checked: Date, owner: pid_t?)] = [:]
+    private var writerChecks: [String: (turn: String?, checked: Date, owner: pid_t?)] = [:]
     private var missingWriters: [String: Date] = [:]
     private(set) var indexedSource = false
     private(set) var disconnected = Set<AgentKind>()
@@ -135,16 +135,21 @@ actor SessionMonitor {
             var session = input
             guard input.state != .idle, UUID(uuidString: input.id) != nil else { return session }
             let lock = locations.codex.appendingPathComponent("thread-writer-locks/\(input.id).lock")
+            if writerChecks[input.id]?.turn != input.turn {
+                writerChecks[input.id] = nil
+                missingWriters[input.id] = nil
+            }
             let prior = writerChecks[input.id]
             if let prior, now.timeIntervalSince(prior.checked) < 15 {
                 session.pid = prior.owner
             } else {
                 guard FileManager.default.fileExists(atPath: lock.path) || prior != nil else { return session }
                 var owners = [pid_t](repeating: 0, count: 8)
-                let count = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, lock.path, 0, &owners, 32)
+                let count = proc_listpidspath(UInt32(PROC_UID_ONLY), getuid(), lock.path,
+                    UInt32(PROC_LISTPIDSPATH_EXCLUDE_EVTONLY), &owners, 32)
                 guard count >= 0 else { return session }
                 session.pid = count > 0 ? owners.first : nil
-                writerChecks[input.id] = (now, session.pid)
+                writerChecks[input.id] = (input.turn, now, session.pid)
             }
             if session.pid != nil {
                 missingWriters[input.id] = nil

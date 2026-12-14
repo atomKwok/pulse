@@ -151,6 +151,9 @@ extension ActivityFixtures {
         try writer.close()
         let grace = await monitor.reconcile([row], now: now.addingTimeInterval(20))
         let gone = await monitor.reconcile([row], now: now.addingTimeInterval(51))
-        return live.first?.pid == getpid() && grace.count == 1 && gone.isEmpty
+        var resumed = row
+        resumed.turn = "next"
+        let restarted = await monitor.reconcile([resumed], now: now.addingTimeInterval(52))
+        return live.first?.pid == getpid() && grace.count == 1 && gone.isEmpty && restarted.count == 1
     }
 }
