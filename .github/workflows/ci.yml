@@ -34,3 +34,6 @@ jobs:
         run: |
           scripts/build-app-bundle
           scripts/test-bundle
+
+      - name: Verify local installer layout and checksum
+        run: scripts/package-app --check

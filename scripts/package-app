@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# Build and validate locally. Only the explicit --notarize mode submits to Apple.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mode="${1:---check}"
+case "$mode" in
+  --check) unset SIGNING_IDENTITY UPDATE_PUBLIC_KEY UPDATE_FEED_URL ;;
+  --notarize)
+    : "${SIGNING_IDENTITY:?Specify a Developer ID Application identity}"
+    : "${NOTARY_PROFILE:?Specify a notarytool keychain profile}"
+    : "${BUILD_NUMBER:?Specify a monotonic build number}"
+    [[ "$SIGNING_IDENTITY" = "Developer ID Application: "* ]] || exit 2
+    xcrun --find notarytool >/dev/null
+    xcrun --find stapler >/dev/null
+    ;;
+  *) echo "Usage: scripts/package-app [--check|--notarize]" >&2; exit 2 ;;
+esac
+
+export UNIVERSAL=1
+temp="$(mktemp -d)"
+trap 'rm -rf "$temp"' EXIT
+export PULSE_OUTPUT_DIR="$temp/build"
+scripts/build-app-bundle
+version="$(tr -d '[:space:]' <VERSION)"
+name="Agent-Pulse-$version"
+app="$PULSE_OUTPUT_DIR/Agent Pulse.app"
+mkdir "$temp/layout" "$temp/artifacts"
+image="$temp/artifacts/$name.dmg"
+
+if [[ "$mode" = --notarize ]]; then
+  codesign -dv --verbose=4 "$app" 2>&1 | grep '^Authority=Developer ID Application:' >/dev/null
+  ditto -c -k --keepParent "$app" "$temp/submission.zip"
+  xcrun notarytool submit "$temp/submission.zip" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute "$app"
+fi
+
+ditto "$app" "$temp/layout/Agent Pulse.app"
+ln -s /Applications "$temp/layout/Applications"
+hdiutil create -quiet -volname "Agent Pulse" -srcfolder "$temp/layout" -format UDZO "$image"
+hdiutil verify -quiet "$image"
+
+if [[ "$mode" = --notarize ]]; then
+  codesign --timestamp --sign "$SIGNING_IDENTITY" "$image"
+  xcrun notarytool submit "$image" --keychain-profile "$NOTARY_PROFILE" --wait
+  xcrun stapler staple "$image"
+  xcrun stapler validate "$image"
+  if [[ -n "${UPDATE_FEED_URL:-}" ]]; then
+    .build/update-tools/bin/generate_appcast --download-url-prefix \
+      "https://github.com/martinbha/agent-pulse/releases/download/v$version/" "$temp/artifacts"
+    test -s "$temp/artifacts/appcast.xml"
+  fi
+fi
+
+digest="$(shasum -a 256 "$image" | awk '{ print $1 }')"
+echo "$digest  $name.dmg" > "$image.sha256"
+cat > "$temp/artifacts/agent-pulse.rb" <<CASK
+cask "agent-pulse" do
+  version "$version"
+  sha256 "$digest"
+
+  url "https://github.com/martinbha/agent-pulse/releases/download/v#{version}/Agent-Pulse-#{version}.dmg"
+  name "Agent Pulse"
+  desc "Menu bar session activity and usage monitor"
+  homepage "https://github.com/martinbha/agent-pulse"
+
+  depends_on macos: ">= :sonoma"
+  app "Agent Pulse.app"
+end
+CASK
+ruby -c "$temp/artifacts/agent-pulse.rb"
+(cd "$temp/artifacts" && shasum -a 256 -c "$name.dmg.sha256")
+if [[ "$mode" = --notarize ]]; then
+  dest="dist/packages/$version-$BUILD_NUMBER"
+  mkdir -p dist/packages
+  mkdir "$dest"
+  ditto "$temp/artifacts" "$dest"
+  echo "Local artifacts prepared in $dest"
+else
+  echo "Local checks complete. Temporary disk image and cask will be discarded."
+fi
