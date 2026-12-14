@@ -1,37 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// The one opaque background shared by the menu-bar popover and pinned overlay.
-///
-/// The surface deliberately does not use a visual-effect material: materials
-/// sample their host window and change their appearance between presentation
-/// paths and activation states.
-enum DropdownSurface {
-    static let backgroundColor = NSColor(
-        srgbRed: 21 / 255,
-        green: 21 / 255,
-        blue: 21 / 255,
-        alpha: 1
-    )
-
-    static let borderColor = NSColor(
-        srgbRed: 78 / 255,
-        green: 78 / 255,
-        blue: 78 / 255,
-        alpha: 1
-    )
-}
-
-/// An opaque SwiftUI surface for the pinned overlay and popover content.
 struct DropdownBackground: View {
     var body: some View {
-        Color(nsColor: DropdownSurface.backgroundColor)
+        Rectangle().fill(.regularMaterial)
     }
 }
 
-/// Custom menu-bar popover chrome. Drawing the arrow ourselves keeps it on the
-/// same opaque surface as the panel body instead of using AppKit's separately
-/// rendered popover arrow.
 struct DropdownPopoverSurface<Content: View>: View {
     let content: Content
 
@@ -43,12 +18,12 @@ struct DropdownPopoverSurface<Content: View>: View {
         }
         .background {
             DropdownPopoverShape()
-                .fill(Color(nsColor: DropdownSurface.backgroundColor))
+                .fill(.regularMaterial)
         }
         .clipShape(DropdownPopoverShape())
         .overlay {
             DropdownPopoverShape()
-                .stroke(Color(nsColor: DropdownSurface.borderColor), lineWidth: 1)
+                .stroke(Color.primary.opacity(0.12), lineWidth: 1)
         }
     }
 }

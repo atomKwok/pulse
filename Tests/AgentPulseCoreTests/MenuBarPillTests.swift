@@ -16,9 +16,9 @@ import Testing
 
     @Test func combinedUsageJoinsFiveHourAndWeekly() {
         #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: 0, weekly: 56) == "0/56")
-        #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: 34, weekly: nil) == "34/--")
-        #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: nil, weekly: 67) == "--/67")
-        #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: nil, weekly: nil) == "--/--")
+        #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: 34, weekly: nil) == "34")
+        #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: nil, weekly: 67) == "67")
+        #expect(MenuBarPillBuilder.combinedUsageText(fiveHour: nil, weekly: nil) == "--")
     }
 
     @Test func pillCarriesLabelUsageAndState() {
@@ -34,7 +34,7 @@ import Testing
         let pill = MenuBarPillBuilder.pill(agent: .codex, effectiveState: .idle, fiveHour: nil, weekly: nil)
 
         #expect(pill.label == "Cx")
-        #expect(pill.usageText == "--/--")
+        #expect(pill.usageText == "--")
     }
 }
 
