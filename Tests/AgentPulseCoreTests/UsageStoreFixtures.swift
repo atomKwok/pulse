@@ -113,3 +113,14 @@ enum UsageStoreFixtures {
         UserDefaults(suiteName: "agent-pulse-tests-\(UUID().uuidString)")!
     }
 }
+
+extension UsageStoreFixtures {
+    static func afterReset() -> AgentUsageSnapshot {
+        var previous = usage(.claude, fiveHour: 95, weekly: 45)
+        previous.fiveHour.resetsAt = .distantPast
+        previous.weekly.resetsAt = .distantFuture
+        previous.additional = [UsageWindow(kind: .opus, usedPercentage: 55, resetsAt: .distantPast)]
+        return UsageSnapshotMerger.merge(previous: previous, current: .failure(.claude, message: "HTTP 429"),
+                                         preservedFailureCount: 0).snapshot
+    }
+}

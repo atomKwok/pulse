@@ -100,7 +100,7 @@ final class UsageStore: ObservableObject {
             }
         }
 
-        let fetched = await withTaskGroup(of: (AgentKind, AgentUsageSnapshot).self) { group in
+        await withTaskGroup(of: (AgentKind, AgentUsageSnapshot).self) { group in
             for agent in agents {
                 guard let probe = probes[agent] else { continue }
                 group.addTask {
@@ -108,42 +108,31 @@ final class UsageStore: ObservableObject {
                 }
             }
 
-            var results: [AgentKind: AgentUsageSnapshot] = [:]
-            for await (agent, snapshot) in group {
-                results[agent] = snapshot
+            // Publish each provider independently so a slow credential prompt
+            // cannot hide a successful response from the other provider.
+            for await (agent, current) in group {
+                guard activeAgentsProvider().contains(agent) else { continue }
+                let now = Date()
+                let recent = lastSuccess[agent].map { now.timeIntervalSince($0) < 900 } ?? false
+                let result = UsageSnapshotMerger.merge(
+                    previous: previous[agent] ?? .loading(agent),
+                    current: current,
+                    preservedFailureCount: preservedFailureCounts[agent, default: 0],
+                    shouldPreservePrevious: recent && !shouldForceCredentialRefresh
+                )
+                if result.preservedPrevious {
+                    preservedFailureCounts[agent, default: 0] += 1
+                } else {
+                    preservedFailureCounts[agent] = 0
+                }
+                if result.hasFreshUsageData {
+                    lastSuccess[agent] = now
+                    lastUpdated = now
+                }
+                if snapshots[agent] != result.snapshot { snapshots[agent] = result.snapshot }
             }
-            return results
         }
-
-        var anyFresh = false
-        for agent in agents {
-            guard activeAgentsProvider().contains(agent), let current = fetched[agent] else { continue }
-            let previousSnapshot = previous[agent] ?? .loading(agent)
-
-            let result = UsageSnapshotMerger.merge(
-                previous: previousSnapshot,
-                current: current,
-                preservedFailureCount: preservedFailureCounts[agent, default: 0],
-                shouldPreservePrevious: !shouldForceCredentialRefresh
-            )
-
-            if result.preservedPrevious {
-                preservedFailureCounts[agent, default: 0] += 1
-            } else {
-                preservedFailureCounts[agent] = 0
-            }
-
-            if result.hasFreshUsageData { lastSuccess[agent] = Date() }
-            if snapshots[agent] != result.snapshot { snapshots[agent] = result.snapshot }
-            anyFresh = anyFresh || result.hasFreshUsageData
-        }
-
-        let now = Date()
-        lastRefreshAttemptedAt = now
-        if anyFresh {
-            lastUpdated = now
-        }
-
+        lastRefreshAttemptedAt = Date()
         refreshingAgents = []
         isRefreshing = false
         startRefreshLoop()

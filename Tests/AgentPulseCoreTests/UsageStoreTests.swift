@@ -159,3 +159,22 @@ import Testing
         #expect(store.snapshot(for: .codex).fiveHour.usedPercentage == 12)
     }
 }
+
+@Suite struct UsageFreshnessTests {
+    @Test func transientFailureDoesNotRestoreExpiredLimits() {
+        let cached = UsageStoreFixtures.afterReset()
+        #expect(cached.windows.map(\.kind) == [.weekly])
+        #expect(cached.source == .cached)
+    }
+
+    @MainActor @Test func planChangeReplacesRatherThanCombinesWindows() async {
+        let both = UsageStoreFixtures.usage(.codex, fiveHour: 30, weekly: 55)
+        var weekly = both
+        weekly.fiveHour = .placeholder(.fiveHour)
+        let (store, _, _) = UsageStoreFixtures.makeStore(claude: [], codex: [both, weekly],
+                                                         activeAgentsProvider: { [.codex] })
+        await store.refresh()
+        await store.refresh()
+        #expect(store.snapshot(for: .codex).windows.map(\.kind) == [.weekly])
+    }
+}
