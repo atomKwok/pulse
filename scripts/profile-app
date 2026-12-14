@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Sample process CPU time and resident memory without collecting app data."""
+import argparse
+import statistics
+import subprocess
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("pid", type=int)
+parser.add_argument("--seconds", type=int, default=60)
+args = parser.parse_args()
+if args.pid < 2 or args.seconds < 1:
+    parser.error("Expected a process ID and positive duration")
+
+
+def sample():
+    fields = subprocess.check_output(
+        ["/bin/ps", "-p", str(args.pid), "-o", "time=,rss="], text=True
+    ).split()
+    elapsed = sum(float(part) * 60 ** i for i, part in enumerate(reversed(fields[0].split(":"))))
+    return elapsed, int(fields[1]) / 1024
+
+
+samples = [sample()]
+start = time.monotonic()
+for _ in range(args.seconds):
+    time.sleep(1)
+    samples.append(sample())
+cpu = 100 * (samples[-1][0] - samples[0][0]) / (time.monotonic() - start)
+memory = [rss for _, rss in samples]
+print(f"Mean CPU {cpu:.2f}% of one core")
+print(f"Resident memory in MiB, median {statistics.median(memory):.1f}, peak {max(memory):.1f}")
