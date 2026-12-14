@@ -9,7 +9,11 @@ actor SessionMonitor {
     private var discoverAfter = Date.distantPast
     private var previousStamp: [Date?] = []
     private var lastScan = Date.distantPast
-    private var lastClaude: [Session] = []
+    private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
+    private var writerChecks: [String: (checked: Date, owner: pid_t?)] = [:]
+    private var missingWriters: [String: Date] = [:]
+    private(set) var indexedSource = false
+    private(set) var disconnected = Set<AgentKind>()
 
     init(locations: SessionLocations = SessionLocations()) {
         self.locations = locations
@@ -61,15 +65,26 @@ actor SessionMonitor {
 
     func claude() -> [Session] {
         let folder = locations.claude.appendingPathComponent("sessions")
-        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        guard let files = try? FileManager.default.contentsOfDirectory(at: folder,
+            includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]) else {
+            records = [:]
+            metadataPaths = []
+            disconnected.insert(.claude)
+            return []
+        }
+        disconnected.remove(.claude)
         metadataPaths = Set(files.filter { $0.pathExtension == "json" }.map(\.path))
+        records = records.filter { metadataPaths.contains($0.key.path) }
         var sessions: [Session] = []
         for file in files where file.pathExtension == "json" {
-            guard let data = try? Data(contentsOf: file),
-                  let record = try? JSONDecoder().decode(ClaudeRecord.self, from: data) else {
-                sessions += lastClaude.filter { String($0.pid ?? 0) == file.deletingPathExtension().lastPathComponent }
-                continue
+            guard let fileInfo = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
+                  fileInfo.isRegularFile == true, let bytes = fileInfo.fileSize, bytes <= 1_048_576,
+                  let date = fileInfo.contentModificationDate else { continue }
+            if records[file]?.date != date, let data = try? Data(contentsOf: file),
+               let record = try? JSONDecoder().decode(ClaudeRecord.self, from: data) {
+                records[file] = (date, record)
             }
+            guard let record = records[file]?.record else { continue }
             guard record.kind != "sdk", record.entrypoint != "sdk-cli", record.pid > 1, kill(record.pid, 0) == 0 else { continue }
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout.size(ofValue: info))
@@ -77,7 +92,6 @@ actor SessionMonitor {
                let start = record.startedAt, Double(info.pbi_start_tvsec) > start / 1000 + 2 { continue }
             sessions.append(record.session)
         }
-        lastClaude = sessions
         return sessions
     }
 
@@ -97,12 +111,50 @@ actor SessionMonitor {
             if let rows = Self.indexed(root: root, now: now, index: index) {
                 previousStamp = rows.isEmpty ? [] : stamp
                 lastScan = now
-                return rows.isEmpty ? Self.rollouts(root: root, now: now) : rows
+                indexedSource = true
+                disconnected.remove(.codex)
+                return reconcile(rows.isEmpty ? Self.rollouts(root: root, now: now) : rows, now: now)
             }
             if !previousStamp.isEmpty && now.timeIntervalSince(lastScan) < 60 { return nil }
             previousStamp = []
         }
-        return Self.rollouts(root: root, now: now)
+        indexedSource = false
+        let rows = Self.rollouts(root: root, now: now)
+        if rows.isEmpty { disconnected.insert(.codex) } else { disconnected.remove(.codex) }
+        return reconcile(rows, now: now)
+    }
+
+    // A historic in-progress row alone is not proof of a live turn. Where the
+    // client provides writer files, require two negative checks separated by
+    // a grace period. Never time out a quiet but live writer.
+    func reconcile(_ sessions: [Session], now: Date) -> [Session] {
+        let active = Set(sessions.filter { $0.state != .idle }.map(\.id))
+        writerChecks = writerChecks.filter { active.contains($0.key) }
+        missingWriters = missingWriters.filter { active.contains($0.key) }
+        return sessions.compactMap { input in
+            var session = input
+            guard input.state != .idle, UUID(uuidString: input.id) != nil else { return session }
+            let lock = locations.codex.appendingPathComponent("thread-writer-locks/\(input.id).lock")
+            let prior = writerChecks[input.id]
+            if let prior, now.timeIntervalSince(prior.checked) < 15 {
+                session.pid = prior.owner
+            } else {
+                guard FileManager.default.fileExists(atPath: lock.path) || prior != nil else { return session }
+                var owners = [pid_t](repeating: 0, count: 8)
+                let count = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, lock.path, 0, &owners, 32)
+                guard count >= 0 else { return session }
+                session.pid = count > 0 ? owners.first : nil
+                writerChecks[input.id] = (now, session.pid)
+            }
+            if session.pid != nil {
+                missingWriters[input.id] = nil
+            } else {
+                let since = missingWriters[input.id] ?? now
+                missingWriters[input.id] = since
+                if now.timeIntervalSince(since) >= 30 { return nil }
+            }
+            return session
+        }
     }
 
     static func indexed(root: URL, now: Date, index: SessionIndex? = nil) -> [Session]? {
@@ -157,11 +209,11 @@ actor SessionMonitor {
             case SQLITE_ROW:
                 guard seen.insert(text(0)).inserted else { continue }
                 let status = text(3)
-                let busy = status == "inProgress"
+                let busy = status == "inProgress" || status == "waiting"
                 guard busy || now.timeIntervalSince1970 - Double(sqlite3_column_int64(statement, 5)) < 3600
                         || sessions.count < 6 else { continue }
                 var session = Session(id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
-                                      cli: text(2) != "vscode", state: busy ? .working : .idle, turn: text(4),
+                                      cli: text(2) != "vscode", state: status == "waiting" ? .waiting : busy ? .working : .idle, turn: text(4),
                                       interrupted: status != "completed", projectName: text(7), sessionName: text(8))
                 let path = text(6)
                 if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
