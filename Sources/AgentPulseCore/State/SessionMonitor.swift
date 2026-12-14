@@ -4,6 +4,7 @@ import SQLite3
 /// Only session metadata crosses into the UI. The actor serializes reads,
 /// including fallback reads on versions without the history index.
 actor SessionMonitor {
+    private let reader = RolloutReader()
     private let locations: SessionLocations
     private var index: SessionIndex?
     private var discoverAfter = Date.distantPast
@@ -115,18 +116,19 @@ actor SessionMonitor {
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
             guard stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
-            if let rows = Self.indexed(root: root, now: now, index: index) {
+            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader) {
                 previousStamp = rows.isEmpty ? [] : stamp
                 lastScan = now
-                indexedSource = true
+                let result = rows.isEmpty ? rollouts(root: root, now: now) : rows
+                indexedSource = !rows.isEmpty || result.isEmpty
                 disconnected.remove(.codex)
-                return reconcile(rows.isEmpty ? Self.rollouts(root: root, now: now) : rows, now: now)
+                return reconcile(result, now: now)
             }
             if !previousStamp.isEmpty && now.timeIntervalSince(lastScan) < 60 { return nil }
             previousStamp = []
         }
         indexedSource = false
-        let rows = Self.rollouts(root: root, now: now)
+        let rows = rollouts(root: root, now: now)
         if rows.isEmpty { disconnected.insert(.codex) } else { disconnected.remove(.codex) }
         return reconcile(rows, now: now)
     }
@@ -169,7 +171,7 @@ actor SessionMonitor {
         }
     }
 
-    static func indexed(root: URL, now: Date, index: SessionIndex? = nil) -> [Session]? {
+    static func indexed(root: URL, now: Date, index: SessionIndex? = nil, reader: RolloutReader = RolloutReader()) -> [Session]? {
         guard let index = index ?? SessionIndex.discover(in: root) else { return nil }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
@@ -229,7 +231,8 @@ actor SessionMonitor {
                                       interrupted: status != "completed", projectName: text(7), sessionName: text(8))
                 let path = text(6)
                 if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
-                   let state = tailState(URL(fileURLWithPath: path)), state.state == .waiting {
+                   let state = reader.latest(URL(fileURLWithPath: path)), state.state == .waiting,
+                   state.turn == nil || state.turn == session.turn {
                     session.state = .waiting
                 }
                 sessions.append(session)
@@ -238,12 +241,11 @@ actor SessionMonitor {
         }
     }
 
-    static func tailState(_ file: URL) -> (state: AgentState, interrupted: Bool, turn: String?)? {
-        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-        defer { try? handle.close() }
-        guard let end = try? handle.seekToEnd(),
-              (try? handle.seek(toOffset: end > 131072 ? end - 131072 : 0)) != nil,
-              let data = try? handle.read(upToCount: 131072) else { return nil }
+    static func tailState(_ file: URL) -> RolloutReader.Event? {
+        RolloutReader().latest(file)
+    }
+
+    static func lastEvent(in data: Data) -> RolloutReader.Event? {
         for line in data.split(separator: 10).reversed() {
             guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let payload = entry["payload"] as? [String: Any] else { continue }
@@ -268,24 +270,14 @@ actor SessionMonitor {
         return [now, now.addingTimeInterval(-86400)].map { root.appendingPathComponent("sessions/" + date.string(from: $0)) }
     }
 
-    static func rollouts(root: URL, now: Date) -> [Session] {
-        logFolders(root: root, now: now).flatMap { folder -> [Session] in
+    private func rollouts(root: URL, now: Date) -> [Session] {
+        Self.logFolders(root: root, now: now).flatMap { folder -> [Session] in
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             return files.compactMap { file in
                 guard file.pathExtension == "jsonl",
                       let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      now.timeIntervalSince(modified) < 86400,
-                      let handle = try? FileHandle(forReadingFrom: file) else { return nil }
-                defer { try? handle.close() }
-                guard let data = try? handle.read(upToCount: 262144), let first = data.split(separator: 10).first,
-                      let header = try? JSONSerialization.jsonObject(with: first) as? [String: Any],
-                      let meta = header["payload"] as? [String: Any], let source = meta["source"] as? String,
-                      let id = meta["id"] as? String, let cwd = meta["cwd"] as? String,
-                      let latest = tailState(file) else { return nil }
-                return Session(id: id, agent: .codex, project: URL(fileURLWithPath: cwd).lastPathComponent,
-                               cli: source == "cli" || source == "exec", state: latest.state,
-                               turn: latest.turn, interrupted: latest.interrupted,
-                               projectName: meta["project_name"] as? String, sessionName: meta["name"] as? String)
+                      now.timeIntervalSince(modified) < 86400 else { return nil }
+                return reader.session(file)
             }
         }
     }
