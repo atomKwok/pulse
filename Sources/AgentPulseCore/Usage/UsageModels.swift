@@ -27,12 +27,23 @@ struct UsageWindow: Identifiable, Sendable, Equatable {
     }
 }
 
+enum UsageSource: String, Sendable {
+    case client = "Local client"
+    case account = "Account"
+    case desktop = "Desktop history"
+    case session = "Session history"
+    case cached = "Previous reading"
+    case none = "Waiting for data"
+}
+
 struct AgentUsageSnapshot: Sendable, Equatable {
     let agent: AgentKind
     var fiveHour: UsageWindow
     var weekly: UsageWindow
     var detail: String?
     var additional: [UsageWindow] = []
+
+    var source: UsageSource = .none
 
     var windows: [UsageWindow] {
         ([fiveHour, weekly] + additional).filter { $0.usedPercentage != nil }

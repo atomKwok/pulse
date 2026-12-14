@@ -42,6 +42,13 @@ actor SessionMonitor {
         }
     }
 
+    func health(for agents: Set<AgentKind>) -> [AgentKind: ActivitySource] {
+        Dictionary(uniqueKeysWithValues: agents.map { agent in
+            let source: ActivitySource = agent == .claude ? .metadata : (indexedSource ? .index : .logs)
+            return (agent, disconnected.contains(agent) ? .unavailable : source)
+        })
+    }
+
     private var metadataPaths = Set<String>()
 
     func watchedPaths(for agents: Set<AgentKind>) -> Set<String> {

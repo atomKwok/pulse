@@ -12,7 +12,18 @@ struct CodexUsageProbe: Sendable {
         do {
             limits = try await fetchRateLimits()
         } catch {
-            let message = error.localizedDescription
+            let message: String
+            switch error {
+            case ProcessRunnerError.executableNotFound: message = "Client is not installed or not on PATH."
+            case ProcessRunnerError.timedOut: message = "Account check timed out."
+            default:
+                let lower = error.localizedDescription.lowercased()
+                if lower.contains("auth") || lower.contains("log in") || lower.contains("logged") {
+                    message = "Not logged in"
+                } else if lower.contains("429") || lower.contains("rate limit") {
+                    message = "Rate limit reached"
+                } else { message = "Account usage unavailable" }
+            }
             guard !message.localizedCaseInsensitiveContains("log"),
                   !message.localizedCaseInsensitiveContains("auth"),
                   let recent = recentLimits() else { return .failure(.codex, message: message) }
@@ -34,7 +45,7 @@ struct CodexUsageProbe: Sendable {
                 message: limits.weekly == nil ? "No weekly limit returned." : nil
             ),
             detail: [limits.planType?.capitalized, cached ? "Recent session" : nil].compactMap { $0 }.joined(separator: " · "),
-            additional: limits.extras
+            additional: limits.extras, source: cached ? .session : .client
         )
     }
 

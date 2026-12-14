@@ -119,3 +119,15 @@ import Testing
         #expect(!result.preservedPrevious)
     }
 }
+
+@Suite struct DiagnosticsTests {
+    @Test func errorAndPlanAreNotCopied() {
+        var snapshot = AgentUsageSnapshot.failure(.claude, message: "/private/token-example")
+        snapshot.detail = "Account Example"
+        let summary = SafeDiagnostics.summary(snapshot, activity: .metadata, success: nil)
+        #expect(summary.contains("Check failed"))
+        #expect(summary.contains("Session metadata"))
+        #expect(!summary.contains("private"))
+        #expect(!summary.contains("Example"))
+    }
+}

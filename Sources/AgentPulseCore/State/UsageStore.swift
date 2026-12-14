@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class UsageStore: ObservableObject {
     @Published private(set) var snapshots: [AgentKind: AgentUsageSnapshot]
+    @Published private(set) var lastSuccess: [AgentKind: Date] = [:]
     @Published private(set) var lastUpdated: Date?
     @Published private(set) var lastRefreshAttemptedAt: Date?
     @Published private(set) var isRefreshing = false
@@ -116,7 +117,7 @@ final class UsageStore: ObservableObject {
 
         var anyFresh = false
         for agent in agents {
-            guard let current = fetched[agent] else { continue }
+            guard activeAgentsProvider().contains(agent), let current = fetched[agent] else { continue }
             let previousSnapshot = previous[agent] ?? .loading(agent)
 
             let result = UsageSnapshotMerger.merge(
@@ -132,7 +133,8 @@ final class UsageStore: ObservableObject {
                 preservedFailureCounts[agent] = 0
             }
 
-            snapshots[agent] = result.snapshot
+            if result.hasFreshUsageData { lastSuccess[agent] = Date() }
+            if snapshots[agent] != result.snapshot { snapshots[agent] = result.snapshot }
             anyFresh = anyFresh || result.hasFreshUsageData
         }
 

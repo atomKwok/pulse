@@ -2,6 +2,7 @@ import AppKit
 
 @MainActor
 final class AgentPulseRuntime: NSObject, ObservableObject {
+    let health = MonitorHealth()
     let store = AgentStatusStore()
     let usageStore: UsageStore
     let activeAgentSettings: ActiveAgentSettings
@@ -47,6 +48,9 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
                 guard !Task.isCancelled else { return }
                 if agents.contains(.claude) { self?.update(.claude, await monitor.claude()) }
                 if agents.contains(.codex), let codex = await monitor.codex() { self?.update(.codex, codex) }
+                let health = await monitor.health(for: agents)
+                guard !Task.isCancelled else { return }
+                self?.health.update(health)
                 changes.watch(await monitor.watchedPaths(for: agents))
                 try? await Task.sleep(for: .milliseconds(180))
             }
