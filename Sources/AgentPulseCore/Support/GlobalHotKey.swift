@@ -16,7 +16,7 @@ final class GlobalHotKey {
         installEventHandler()
     }
 
-    deinit {
+    isolated deinit {
         if let hotKeyRef {
             UnregisterEventHotKey(hotKeyRef)
         }

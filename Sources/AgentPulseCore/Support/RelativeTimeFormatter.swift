@@ -1,10 +1,10 @@
 import Foundation
 
 enum RelativeTimeFormatter {
-    static let shared: RelativeDateTimeFormatter = {
+    static var abbreviated: RelativeDateTimeFormatter {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         return formatter
-    }()
+    }
 }
 
