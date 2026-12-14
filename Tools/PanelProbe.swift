@@ -15,6 +15,7 @@ private struct Sample: Sendable {
     let height: Int
     let inkAtTop: Bool
     let fullBar: Bool
+    let sampleTime = CACurrentMediaTime()
 
     init?(_ id: CGWindowID) {
         guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, id,
@@ -94,6 +95,9 @@ struct PanelProbe {
             sampler.cancel()
             let frames = await sampler.value
             let bad = frames.filter { !$0.inkAtTop || !$0.fullBar || ![Int(closed.height), opened].contains($0.height) }
+            for frame in bad.prefix(8) {
+                print("At \(frame.sampleTime - start)s height \(frame.height), anchored \(frame.inkAtTop), full track \(frame.fullBar)")
+            }
             print("\(frames.count) samples, \(bad.count) intermediate layouts, \(cycles * 4) toggles")
             withExtendedLifetime(controller) {
                 exit(bad.isEmpty && frames.contains { $0.height == opened } && frames.contains { $0.height == Int(closed.height) } ? 0 : 1)
