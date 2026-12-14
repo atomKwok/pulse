@@ -5,6 +5,6 @@ import Testing
 @Suite struct AgentPulseFontTests {
     @Test func customFontRegistersAndResolves() {
         #expect(FontFixtures.isAvailable)
-        #expect(FontFixtures.resolvedFontName == "KeepCalm-Medium")
+        #expect(FontFixtures.resolvedFontName == "BricolageGrotesque-14ptMedium")
     }
 }

@@ -1,4 +1,9 @@
-<svg width="512" height="512" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="agent-pulse app icon">
-  <rect x="0" y="0" width="200" height="200" rx="46" ry="46" fill="#7A918D"></rect>
-  <path d="M30 100 H78 L88 100 L97 60 L103 140 L112 100 H170" fill="none" stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"></path>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="ink" x2="0" y2="1">
+      <stop stop-color="#35363b"/><stop offset="1" stop-color="#101114"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="118" height="118" rx="28" fill="url(#ink)" stroke="#49494c"/>
+  <path d="M23 65H37Q40 65 41 61L47 45Q49 39 51 45L61 89Q63 96 65 89L76 33Q78 26 80 33L87 61Q88 65 92 65H105" fill="none" stroke="#fafafa" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
