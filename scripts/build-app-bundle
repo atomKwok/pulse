@@ -71,7 +71,7 @@ else
   build_slice "$(uname -m)"
   cp "$STAGING/$(uname -m)" "$MACOS_DIR/$APP_NAME"
 fi
-cp Sources/AgentPulseCore/Resources/{BricolageGrotesque*.ttf,OFL.txt,*-logo.svg} "$RESOURCES_DIR/"
+cp Sources/AgentPulseCore/Resources/{BricolageGrotesque*.ttf,OFL.txt,ThirdPartyNotices.txt,*-logo.svg} "$RESOURCES_DIR/"
 cp "$APP_ICON_SOURCE" "$RESOURCES_DIR/agent-pulse-icon.svg"
 cp "$MENU_BAR_ICON_SOURCE" "$RESOURCES_DIR/agent-pulse-menubar.svg"
 
