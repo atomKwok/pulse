@@ -1,0 +1,93 @@
+import Testing
+@testable import AgentPulseCore
+
+@Suite struct ActivityTests {
+    @Test func cliMetadata() throws {
+        let session = try ActivityFixtures.claude("busy")
+        #expect(session.cli)
+        #expect(session.project == "project")
+        #expect(session.state == .working)
+        #expect(try ActivityFixtures.claude("waiting").state == .waiting)
+        #expect(try ActivityFixtures.claude("idle").state == .idle)
+    }
+
+    @Test func latestTurnWins() throws {
+        let rows = try #require(try ActivityFixtures.indexed())
+        #expect(rows.count == 2)
+        #expect(rows.first { $0.cli }?.turn == "b")
+        #expect(rows.first { !$0.cli }?.interrupted == true)
+    }
+
+    @Test func truncatedLog() throws {
+        #expect(try ActivityFixtures.tail("task_started")?.state == .working)
+        #expect(try ActivityFixtures.tail("task_complete")?.state == .idle)
+        #expect(try ActivityFixtures.tail("turn_aborted")?.interrupted == true)
+        #expect(try ActivityFixtures.tail("request_user_input")?.state == .waiting)
+    }
+
+    @MainActor @Test func concurrentSessions() {
+        let store = AgentStatusStore()
+        var notices: [ActivityNotice] = []
+        var a = Session(id: "a", agent: .claude, project: "a", cli: true, state: .working)
+        var b = Session(id: "b", agent: .claude, project: "b", cli: false, state: .idle)
+        func send() {
+            store.update(.claude, sessions: [a, b]) { _, event in notices.append(event) }
+        }
+        send()
+        #expect(notices.isEmpty)
+        b.state = .working
+        send()
+        send()
+        a.state = .idle
+        send()
+        #expect(store.snapshots[.claude]?.state == .working)
+        b.state = .waiting
+        send()
+        #expect(store.snapshots[.claude]?.state == .waiting)
+        b.state = .working
+        send()
+        b.state = .idle
+        b.interrupted = true
+        send()
+        #expect(notices == [.started, .finished, .attention])
+    }
+
+    @Test func desktopFreshness() {
+        #expect(ActivityFixtures.history(age: 5)?.windows.map(\.kind) == [.weekly])
+        #expect(ActivityFixtures.history(age: 2000) == nil)
+    }
+
+    @Test func onlyReportedWindows() throws {
+        let usage = try #require(ClaudeUsageFixtures.decodedUsage(
+            #"{"five_hour":null,"seven_day":{"utilization":0},"seven_day_opus":{"utilization":55}}"#))
+        let snapshot = usage.snapshot(plan: "Max")
+        #expect(snapshot.windows.map(\.kind) == [.weekly, .opus])
+        #expect(snapshot.windows.first?.usedPercentage == 0)
+    }
+
+    @Test func accountLimits() throws {
+        let limits = try CodexUsageProbe().decodeLimits(["rateLimitsByLimitId": [
+            "codex": ["individualLimit": ["remainingPercent": 63]],
+            "other": ["primary": ["usedPercent": 9, "windowDurationMins": 300]]
+        ]], plan: "business")
+        #expect(limits.fiveHour == nil)
+        #expect(limits.extras.map(\.usedPercentage) == [37, 9])
+    }
+
+    @Test func checkLocalIndexWhenRequested() async {
+        #expect(await ActivityFixtures.live())
+    }
+}
+
+@Suite struct PanelRenderingTests {
+    @MainActor @Test func compactPanel() async throws {
+        #expect(try await ActivityFixtures.render())
+    }
+
+    @Test func cachedLimits() {
+        let result = CodexUsageProbe().logLimits(["primary": ["window_minutes": 10080, "used_percent": 71]])
+        #expect(result?.weekly?.usedPercent == 71)
+        #expect(result?.fiveHour == nil)
+        #expect(CodexUsageProbe().logLimits(["primary": ["used_percent": 44, "resets_at": 12]]) == nil)
+    }
+}
