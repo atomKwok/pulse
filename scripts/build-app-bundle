@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_NAME="Agent Pulse"
 BUNDLE_ID="dev.martinbhatta.agent-pulse"
-DIST_DIR="$ROOT_DIR/dist"
+DIST_DIR="${PULSE_OUTPUT_DIR:-$ROOT_DIR/dist}"
 mkdir -p "$DIST_DIR"
 STAGING="$(mktemp -d "$DIST_DIR/.bundle.XXXXXX")"
 target="$DIST_DIR/$APP_NAME.app"

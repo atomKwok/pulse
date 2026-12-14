@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 unset SIGNING_IDENTITY UPDATE_PUBLIC_KEY UPDATE_FEED_URL
+PULSE_OUTPUT_DIR="$(mktemp -d)"
+export PULSE_OUTPUT_DIR
+trap 'rm -rf "$PULSE_OUTPUT_DIR"' EXIT
 scripts/prepare-updater
 # The disposable public bytes and reserved domain are never used for a live check.
 export BUILD_NUMBER=4
