@@ -41,8 +41,9 @@ final class AgentStatusStore: ObservableObject {
         guard old != unique else { return }
         snapshots[agent] = AgentStatusSnapshot(agent: agent, sessions: unique)
         guard !first else { return }
+        let byID = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0) })
         for session in unique {
-            let prior = old.first { $0.id == session.id }
+            let prior = byID[session.id]
             for change in ActivityNotice.changes(from: prior, to: session) {
                 notify(session, change)
             }

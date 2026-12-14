@@ -12,6 +12,14 @@ final class UsageStore: ObservableObject {
     private let probes: [AgentKind: any UsageProbing]
     private let activeAgentsProvider: @MainActor () -> [AgentKind]
     private var pollingEnabled = false
+    private(set) var sleeping = false
+
+    func setSleeping(_ value: Bool) {
+        sleeping = value
+        refreshTask?.cancel()
+        if !value { startRefreshLoop() }
+    }
+
     private var refreshTask: Task<Void, Never>?
     private var refreshingAgents: Set<AgentKind> = []
     private var pendingRefreshAgents: Set<AgentKind> = []
@@ -158,7 +166,7 @@ final class UsageStore: ObservableObject {
     // Only cancel the sleep when visibility changes. A running probe can
     // finish normally and schedule the next check at the new cadence.
     private func startRefreshLoop() {
-        guard pollingEnabled else { return }
+        guard pollingEnabled, !sleeping else { return }
         refreshTask?.cancel()
         let delay = max(0, lastRefreshAttemptedAt.map { refreshInterval + $0.timeIntervalSinceNow } ?? 0)
         refreshTask = Task { [weak self] in

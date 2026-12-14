@@ -111,3 +111,17 @@ import Testing
         #expect(CodexUsageProbe().logLimits(["primary": ["used_percent": 44, "resets_at": 12]]) == nil)
     }
 }
+
+@Suite struct RecoveryTests {
+    @Test func writerDisappearanceHasGracePeriod() async throws {
+        #expect(try await ActivityFixtures.checkWriterRecovery())
+    }
+
+    @MainActor @Test func sleepAndWakeRestorePollingState() {
+        let (usage, _, _) = UsageStoreFixtures.makeStore(claude: [], codex: [])
+        usage.setSleeping(true)
+        #expect(usage.sleeping)
+        usage.setSleeping(false)
+        #expect(!usage.sleeping)
+    }
+}

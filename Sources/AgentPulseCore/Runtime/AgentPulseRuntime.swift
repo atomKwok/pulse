@@ -1,7 +1,7 @@
-import Foundation
+import AppKit
 
 @MainActor
-final class AgentPulseRuntime: ObservableObject {
+final class AgentPulseRuntime: NSObject, ObservableObject {
     let store = AgentStatusStore()
     let usageStore: UsageStore
     let activeAgentSettings: ActiveAgentSettings
@@ -12,12 +12,27 @@ final class AgentPulseRuntime: ObservableObject {
     private let notifications: AgentNotificationService
     private var monitoring: Task<Void, Never>?
 
-    init() {
+    override init() {
         let selection = ActiveAgentSettings()
         activeAgentSettings = selection
         usageStore = UsageStore(activeAgentsProvider: { selection.activeAgents })
         notifications = AgentNotificationService(preferences: notificationPreferences)
+        super.init()
         startMonitoring()
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    @objc private func sleep(_ notification: Notification) {
+        monitoring?.cancel()
+        usageStore.setSleeping(true)
+    }
+
+    @objc private func wake(_ notification: Notification) {
+        store.restrict(to: [])
+        startMonitoring()
+        usageStore.setSleeping(false)
     }
 
     private func startMonitoring() {
@@ -37,7 +52,10 @@ final class AgentPulseRuntime: ObservableObject {
         }
     }
 
-    deinit { monitoring?.cancel() }
+    isolated deinit {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        monitoring?.cancel()
+    }
 
     private func update(_ agent: AgentKind, _ sessions: [Session]) {
         guard !Task.isCancelled else { return }

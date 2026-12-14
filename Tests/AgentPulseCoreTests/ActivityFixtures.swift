@@ -133,3 +133,27 @@ extension ActivityFixtures {
         return true
     }
 }
+
+extension ActivityFixtures {
+    static func checkWriterRecovery() async throws -> Bool {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = root.appendingPathComponent("thread-writer-locks")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = UUID().uuidString
+        let lock = dir.appendingPathComponent(id + ".lock")
+        try Data().write(to: lock)
+        let writer = try FileHandle(forWritingTo: lock)
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        let row = Session(id: id, agent: .codex, project: "demo", cli: true, state: .working)
+        let now = Date()
+        let live = await monitor.reconcile([row], now: now)
+        try writer.close()
+        let grace = await monitor.reconcile([row], now: now.addingTimeInterval(20))
+        let gone = await monitor.reconcile([row], now: now.addingTimeInterval(51))
+        var resumed = row
+        resumed.turn = "next"
+        let restarted = await monitor.reconcile([resumed], now: now.addingTimeInterval(52))
+        return live.first?.pid == getpid() && grace.count == 1 && gone.isEmpty && restarted.count == 1
+    }
+}
