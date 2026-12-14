@@ -12,7 +12,7 @@ test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$(tr -d '[:
 test -x "$bin"
 test ! -e "$contents/Helpers"
 for name in AgentPulse.icns agent-pulse-icon.svg agent-pulse-menubar.svg \
-    claude-logo.svg codex-logo.svg BricolageGrotesque-{Bold,Medium}.ttf OFL.txt; do
+    claude-logo.svg codex-logo.svg BricolageGrotesque-{Bold,Medium}.ttf OFL.txt ThirdPartyNotices.txt; do
   if [[ ! -s "$contents/Resources/$name" ]]; then
     echo "Missing resource $name" >&2
     exit 1
