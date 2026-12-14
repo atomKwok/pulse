@@ -106,3 +106,20 @@ final class AgentStatusStore: ObservableObject {
     }
 }
 
+
+enum ActivityNotice: String, CaseIterable {
+    case started = "Started working"
+    case finished = "Finished working"
+    case attention = "Needs attention"
+
+    static func changes(from old: Session?, to new: Session) -> [Self] {
+        if new.state == .waiting { return old?.state == .waiting ? [] : [.attention] }
+        let nextTurn = new.turn != nil && new.turn != old?.turn && (old?.turn != nil || old?.state == .idle)
+        if new.state == .working {
+            return old == nil || old?.state == .idle || nextTurn ? [.started] : []
+        }
+        guard !new.interrupted else { return [] }
+        if nextTurn { return [.started, .finished] }
+        return old?.state == .working || old?.state == .waiting ? [.finished] : []
+    }
+}
