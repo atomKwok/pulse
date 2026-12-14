@@ -52,6 +52,10 @@ struct ClaudeCredentialLoader {
     }
 
     func resolveCredentials(refreshKeychainAccess: Bool = false) -> ClaudeCredentialResolution {
+        // A custom profile must never silently borrow the default login.
+        if SessionLocations(home: homeDirectory, environment: environment).customProfile {
+            return ClaudeCredentialResolution(credentials: loadFromFile() ?? loadFromEnvironment(), issue: nil)
+        }
         if refreshKeychainAccess {
             return resolveCredentialsWithFreshKeychainAccess()
         }
@@ -139,7 +143,7 @@ struct ClaudeCredentialLoader {
     }
 
     private func credentialsFileURL() -> URL {
-        homeDirectory.appendingPathComponent(".claude/.credentials.json")
+        SessionLocations(home: homeDirectory, environment: environment).claude.appendingPathComponent(".credentials.json")
     }
 
     private func loadFromFile() -> ClaudeCredentialResult? {

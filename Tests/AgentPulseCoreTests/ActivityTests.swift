@@ -20,6 +20,13 @@ import Testing
         #expect(unnamed.rowLabel == "Repo · Desktop")
     }
 
+    @Test func customDirectoriesAreIndependent() async {
+        let paths = SessionLocations(environment: ["CLAUDE_CONFIG_DIR": "/tmp/profile", "CODEX_HOME": "/tmp/second"])
+        let monitor = SessionMonitor(locations: paths)
+        #expect(await monitor.watchedPaths(for: [.claude]) == ["/tmp/profile/sessions"])
+        #expect(paths.codex.path == "/tmp/second")
+    }
+
     @Test func latestTurnWins() throws {
         let rows = try #require(try ActivityFixtures.indexed())
         #expect(rows.count == 2)

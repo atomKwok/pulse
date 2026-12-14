@@ -4,7 +4,7 @@ extension CodexUsageProbe {
     /// Use only recent, timestamped account snapshots when the server is
     /// temporarily offline. Never estimate limits from token counts.
     func recentLimits(now: Date = Date()) -> CodexRateLimits? {
-        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+        let root = SessionLocations().codex
         var candidates: [(URL, Date)] = []
         for folder in SessionMonitor.logFolders(root: root, now: now) {
             let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])
