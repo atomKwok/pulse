@@ -1,0 +1,41 @@
+import Foundation
+
+enum ActivitySource: String {
+    case metadata = "Session metadata"
+    case index = "Session index"
+    case logs = "Session logs"
+    case unavailable = "No readable source"
+}
+
+@MainActor
+final class MonitorHealth: ObservableObject {
+    @Published private(set) var sources: [AgentKind: ActivitySource] = [:]
+    func update(_ value: [AgentKind: ActivitySource]) {
+        if sources != value { sources = value }
+    }
+}
+
+enum SafeDiagnostics {
+    // Never forward an underlying error, account details, paths or session text.
+    static func status(_ availability: UsageAvailability) -> String {
+        switch availability {
+        case .available: return "Available"
+        case .loading: return "Checking"
+        case .accessDenied: return "Access denied"
+        case .missingAuth, .notLoggedIn, .sessionExpired: return "Sign-in required"
+        case .notInstalled: return "Client missing"
+        case .error: return "Check failed"
+        }
+    }
+
+    static func summary(_ snapshot: AgentUsageSnapshot, activity: ActivitySource?, success: Date?) -> String {
+        let age = success?.formatted(date: .abbreviated, time: .shortened) ?? "Never"
+        let state = status(UsageAvailabilityClassifier.status(for: snapshot).availability)
+        return [
+            snapshot.agent.displayName,
+            "Activity — " + (activity?.rawValue ?? "Checking"),
+            "Usage — " + state + (snapshot.source == .none ? "" : " · " + snapshot.source.rawValue),
+            "Last successful check — " + age
+        ].joined(separator: "\n")
+    }
+}

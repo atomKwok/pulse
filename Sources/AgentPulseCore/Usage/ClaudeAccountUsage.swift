@@ -21,6 +21,7 @@ actor ClaudeAccountUsage: UsageProbing {
             return snapshot
         }
         var snapshot = await legacy.fetch(trigger: trigger)
+        if !snapshot.windows.isEmpty { snapshot.source = .account }
         if snapshot.detail == nil { snapshot.detail = plan }
         return snapshot
     }
@@ -48,7 +49,8 @@ actor ClaudeAccountUsage: UsageProbing {
                   let limits = result["rate_limits"] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: limits),
                   let parsed = try? JSONDecoder().decode(ClaudeUsageResponse.self, from: data) else { continue }
-            let snapshot = parsed.snapshot(plan: plan)
+            var snapshot = parsed.snapshot(plan: plan)
+            snapshot.source = .client
             if !snapshot.windows.isEmpty { return snapshot }
         }
         return nil
@@ -65,7 +67,7 @@ actor ClaudeAccountUsage: UsageProbing {
         }
         let snapshot = AgentUsageSnapshot(agent: .claude, fiveHour: window("fh", .fiveHour),
             weekly: window("sd", .weekly), detail: [plan, "Desktop history"].compactMap { $0 }.joined(separator: " · "),
-            additional: [window("so", .opus), window("sn", .sonnet)].filter { $0.usedPercentage != nil })
+            additional: [window("so", .opus), window("sn", .sonnet)].filter { $0.usedPercentage != nil }, source: .desktop)
         return snapshot.windows.isEmpty ? nil : snapshot
     }
 }
