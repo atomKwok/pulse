@@ -36,9 +36,14 @@ actor SessionMonitor {
 
     private var metadataPaths = Set<String>()
 
-    func watchedPaths() -> Set<String> {
+    func watchedPaths(for agents: Set<AgentKind>) -> Set<String> {
         let db = home.appendingPathComponent(".codex/thread_history_1.sqlite").path
-        var paths = metadataPaths.union([home.appendingPathComponent(".claude/sessions").path, db, db + "-wal"])
+        var paths = Set<String>()
+        if agents.contains(.claude) {
+            paths = metadataPaths.union([home.appendingPathComponent(".claude/sessions").path])
+        }
+        guard agents.contains(.codex) else { return paths }
+        paths.formUnion([db, db + "-wal"])
         if previousStamp.isEmpty {
             for folder in Self.logFolders(root: home.appendingPathComponent(".codex"), now: Date()) {
                 paths.insert(folder.path)

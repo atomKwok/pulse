@@ -23,6 +23,13 @@ final class AgentStatusStore: ObservableObject {
         AgentKind.allCases.map { ($0, AgentStatusSnapshot(agent: $0, sessions: [])) })
     private var initialized = Set<AgentKind>()
 
+    func restrict(to agents: Set<AgentKind>) {
+        initialized.formIntersection(agents)
+        for agent in AgentKind.allCases where !agents.contains(agent) {
+            snapshots[agent] = AgentStatusSnapshot(agent: agent, sessions: [])
+        }
+    }
+
     func update(_ agent: AgentKind, sessions: [Session], notify: (Session, ActivityNotice) -> Void) {
         let first = initialized.insert(agent).inserted
         let old = snapshots[agent]?.sessions ?? []
