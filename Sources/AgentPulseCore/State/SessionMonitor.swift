@@ -1,0 +1,203 @@
+import Foundation
+import SQLite3
+
+/// Only session metadata crosses into the UI. The actor serializes reads,
+/// including fallback reads on versions without the history index.
+actor SessionMonitor {
+    private let home: URL
+    private var previousStamp: [Date?] = []
+    private var lastScan = Date.distantPast
+    private var lastClaude: [Session] = []
+
+    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
+        self.home = home
+    }
+
+    struct ClaudeRecord: Decodable {
+        let sessionId: String
+        let pid: Int32
+        let cwd: String
+        let entrypoint: String?
+        let status: String?
+        let startedAt: Double?
+        let kind: String?
+
+        var session: Session {
+            let state: AgentState
+            switch status {
+            case "busy", "working", "running": state = .working
+            case "waiting", "needs_input", "waiting_for_input", "needs_attention", "blocked": state = .waiting
+            default: state = .idle
+            }
+            return Session(id: sessionId, agent: .claude, project: URL(fileURLWithPath: cwd).lastPathComponent,
+                           cli: entrypoint != "claude-desktop", pid: pid, state: state)
+        }
+    }
+
+    private var metadataPaths = Set<String>()
+
+    func watchedPaths() -> Set<String> {
+        let db = home.appendingPathComponent(".codex/thread_history_1.sqlite").path
+        var paths = metadataPaths.union([home.appendingPathComponent(".claude/sessions").path, db, db + "-wal"])
+        if previousStamp.isEmpty {
+            for folder in Self.logFolders(root: home.appendingPathComponent(".codex"), now: Date()) {
+                paths.insert(folder.path)
+                let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+                for name in files.suffix(64) where name.hasSuffix(".jsonl") {
+                    paths.insert(folder.appendingPathComponent(name).path)
+                }
+            }
+        }
+        return paths
+    }
+
+    func claude() -> [Session] {
+        let folder = home.appendingPathComponent(".claude/sessions")
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        metadataPaths = Set(files.filter { $0.pathExtension == "json" }.map(\.path))
+        var sessions: [Session] = []
+        for file in files where file.pathExtension == "json" {
+            guard let data = try? Data(contentsOf: file),
+                  let record = try? JSONDecoder().decode(ClaudeRecord.self, from: data) else {
+                sessions += lastClaude.filter { String($0.pid ?? 0) == file.deletingPathExtension().lastPathComponent }
+                continue
+            }
+            guard record.kind != "sdk", record.entrypoint != "sdk-cli", record.pid > 1, kill(record.pid, 0) == 0 else { continue }
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout.size(ofValue: info))
+            if proc_pidinfo(record.pid, PROC_PIDTBSDINFO, 0, &info, size) == size,
+               let start = record.startedAt, Double(info.pbi_start_tvsec) > start / 1000 + 2 { continue }
+            sessions.append(record.session)
+        }
+        lastClaude = sessions
+        return sessions
+    }
+
+    func codex(now: Date = Date()) -> [Session]? {
+        let root = home.appendingPathComponent(".codex")
+        let db = root.appendingPathComponent("thread_history_1.sqlite")
+        let stamp = [db, URL(fileURLWithPath: db.path + "-wal")].map {
+            (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        }
+        if stamp[0] != nil {
+            guard stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
+            if let rows = Self.indexed(root: root, now: now) {
+                previousStamp = rows.isEmpty ? [] : stamp
+                lastScan = now
+                return rows.isEmpty ? Self.rollouts(root: root, now: now) : rows
+            }
+            if !previousStamp.isEmpty && now.timeIntervalSince(lastScan) < 60 { return nil }
+            previousStamp = []
+        }
+        return Self.rollouts(root: root, now: now)
+    }
+
+    static func indexed(root: URL, now: Date) -> [Session]? {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open_v2(root.appendingPathComponent("thread_history_1.sqlite").path, &db,
+                              SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
+        sqlite3_busy_timeout(db, 150)
+        var attach: OpaquePointer?
+        defer { sqlite3_finalize(attach) }
+        guard sqlite3_prepare_v2(db, "ATTACH DATABASE ? AS catalog", -1, &attach, nil) == SQLITE_OK else { return nil }
+        let path = root.appendingPathComponent("state_5.sqlite").path
+        guard FileManager.default.fileExists(atPath: path),
+              path.withCString({ ptr in
+                  sqlite3_bind_text(attach, 1, ptr, -1, nil)
+                  return sqlite3_step(attach)
+              }) == SQLITE_DONE else { return nil }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        // A crashed writer can leave inProgress behind. Only consider the
+        // latest turn per local thread, with a bounded recovery horizon.
+        let sql = """
+        SELECT t.id, t.cwd, t.source, u.status, u.turn_id, coalesce(u.completed_at,u.started_at), t.rollout_path
+        FROM thread_turns u JOIN catalog.threads t ON t.id=u.thread_id
+        WHERE t.archived=0 AND t.source IN ('cli','vscode','exec')
+          AND (u.started_at >= ? OR u.completed_at >= ?)
+        ORDER BY u.started_at DESC, u.rollout_ordinal DESC
+        """
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
+        let cutoff = Int64(now.timeIntervalSince1970) - 86400
+        sqlite3_bind_int64(statement, 1, cutoff)
+        sqlite3_bind_int64(statement, 2, cutoff)
+        func text(_ index: Int32) -> String {
+            sqlite3_column_text(statement, index).map { String(cString: $0) } ?? ""
+        }
+        var seen = Set<String>()
+        var sessions: [Session] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return sessions
+            case SQLITE_ROW:
+                guard seen.insert(text(0)).inserted else { continue }
+                let status = text(3)
+                let busy = status == "inProgress"
+                guard busy || now.timeIntervalSince1970 - Double(sqlite3_column_int64(statement, 5)) < 3600
+                        || sessions.count < 6 else { continue }
+                var session = Session(id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
+                                      cli: text(2) != "vscode", state: busy ? .working : .idle, turn: text(4),
+                                      interrupted: status != "completed")
+                let path = text(6)
+                if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
+                   let state = tailState(URL(fileURLWithPath: path)), state.state == .waiting {
+                    session.state = .waiting
+                }
+                sessions.append(session)
+            default: return nil
+            }
+        }
+    }
+
+    static func tailState(_ file: URL) -> (state: AgentState, interrupted: Bool, turn: String?)? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd(),
+              (try? handle.seek(toOffset: end > 131072 ? end - 131072 : 0)) != nil,
+              let data = try? handle.read(upToCount: 131072) else { return nil }
+        for line in data.split(separator: 10).reversed() {
+            guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let payload = entry["payload"] as? [String: Any] else { continue }
+            let turn = payload["turn_id"] as? String
+            switch payload["type"] as? String {
+            case "task_started", "turn_started": return (.working, false, turn)
+            case "task_complete", "turn_complete": return (.idle, false, turn)
+            case "turn_aborted", "turn_failed": return (.idle, true, turn)
+            case "request_user_input", "exec_approval_request", "apply_patch_approval_request": return (.waiting, false, turn)
+            case "function_call" where payload["name"] as? String == "request_user_input": return (.waiting, false, turn)
+            case "function_call_output", "custom_tool_call_output": return (.working, false, turn)
+            default: continue
+            }
+        }
+        return nil
+    }
+
+    static func logFolders(root: URL, now: Date) -> [URL] {
+        let date = DateFormatter()
+        date.locale = Locale(identifier: "en_US_POSIX")
+        date.dateFormat = "yyyy/MM/dd"
+        return [now, now.addingTimeInterval(-86400)].map { root.appendingPathComponent("sessions/" + date.string(from: $0)) }
+    }
+
+    static func rollouts(root: URL, now: Date) -> [Session] {
+        logFolders(root: root, now: now).flatMap { folder -> [Session] in
+            let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            return files.compactMap { file in
+                guard file.pathExtension == "jsonl",
+                      let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      now.timeIntervalSince(modified) < 86400,
+                      let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+                defer { try? handle.close() }
+                guard let data = try? handle.read(upToCount: 262144), let first = data.split(separator: 10).first,
+                      let header = try? JSONSerialization.jsonObject(with: first) as? [String: Any],
+                      let meta = header["payload"] as? [String: Any], let source = meta["source"] as? String,
+                      let id = meta["id"] as? String, let cwd = meta["cwd"] as? String,
+                      let latest = tailState(file) else { return nil }
+                return Session(id: id, agent: .codex, project: URL(fileURLWithPath: cwd).lastPathComponent,
+                               cli: source == "cli" || source == "exec", state: latest.state,
+                               turn: latest.turn, interrupted: latest.interrupted)
+            }
+        }
+    }
+}

@@ -47,3 +47,15 @@ enum AgentState: String, CaseIterable, Codable, Sendable {
         }
     }
 }
+
+struct Session: Equatable, Identifiable, Sendable {
+    let id: String
+    let agent: AgentKind
+    let project: String
+    let cli: Bool
+    var pid: Int32?
+    var state: AgentState
+    var turn: String?
+    var interrupted = false
+    var source: String { cli ? "CLI" : "Desktop" }
+}
