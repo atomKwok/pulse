@@ -4,23 +4,22 @@ Agent Pulse is a macOS menu bar utility that shows both the **live work status**
 and the **current usage** of local AI coding agents such as Claude Code and
 Codex.
 
-It receives local hook events for work status, and reads your existing local
-logins to fetch usage — combining them into a quiet ambient indicator.
+The app watches local session records and reads account limits using existing
+sign-ins. It needs no custom hooks or local server.
 
 > This project is unofficial and is not affiliated with, endorsed by, or
 > maintained by Anthropic or OpenAI.
 
 ## What it shows
 
-- **Menu bar** — one split pill per agent (e.g. `Cl 34`, `Cx 40`): the left half
-  is the live work status (idle / working / done / failed / waiting / stale) and
-  the right half is the **5-hour** usage percentage.
-- **Dropdown** — click a pill for per-agent **5h** and **weekly** usage bars with
-  reset times, the project and last event, a last-updated time, and a manual
-  refresh button.
-- **Settings** — guided integration setup and health checks, notification and
-  launch controls, customizable brand colors, usage refresh, shortcut
-  configuration, and manual preview events.
+- **Menu bar** shows the percentage consumed for each available limit. For
+  example, `24/68` means 24% of the five-hour allowance and 68% of the weekly
+  allowance. A weekly-only plan shows one number. A solid pill means idle.
+- **Dropdown** shows the plan, reset times, optional limits, and expandable
+  sessions. Click the refresh icon to check usage immediately.
+- **Settings** controls visibility, colors, launch at login, the pinned panel
+  shortcut, alerts, and project-name privacy. Diagnostics shows how each
+  integration is working and when usage last succeeded.
 
 Usage is fetched from your existing Claude and Codex logins with no separate
 sign-in, and Claude Desktop auth state is read-only. See
@@ -32,7 +31,7 @@ expected Keychain prompts, and privacy details.
 Agent Pulse currently supports macOS 14 and newer. Until Homebrew distribution
 is available, building from source requires:
 
-- Apple Command Line Tools with Swift 6 (`xcode-select --install`)
+- Apple Command Line Tools with Swift 6.2 or newer (`xcode-select --install`)
 - Git
 
 Clone and build the app:
@@ -46,15 +45,16 @@ ditto "dist/Agent Pulse.app" "$HOME/Applications/Agent Pulse.app"
 open "$HOME/Applications/Agent Pulse.app"
 ```
 
-This source-built bundle is signed locally rather than notarized for download.
-On first launch, Agent Pulse opens Settings automatically. Each detected tool has
-its own status card; choose **Set Up** to install the local bridge and configure
-that tool without editing files or running additional shell commands. The Codex
-card separately reports configuration, hook approval, and the last live event.
-Choose **Test Bridge** to verify only the authenticated local bridge path without
-changing normal agent status or sending an event notification. A real task event
-is still required to verify that the host loaded and executed the hooks. Settings
-is always available from the menu-bar dropdown.
+The source build is locally signed. Open the menu bar dropdown and choose
+**Settings**. Allow notifications if you want alerts. A compatibility fallback
+may request Keychain access for usage. Denying access can limit usage readings
+without preventing local session monitoring.
+
+**Upgrading from a hook-based installation?** Quit the old app and replace the
+whole bundle. Copying into an existing bundle with `ditto` may retain obsolete
+helpers. Run `scripts/remove-legacy-hooks` to preview old registrations, then
+review the [migration instructions](docs/session-monitoring.md) before applying
+changes.
 
 ## Development
 
@@ -62,12 +62,6 @@ Build the executable:
 
 ```bash
 swift build
-```
-
-Run the app:
-
-```bash
-swift run agent-pulse
 ```
 
 Run the tests (use the wrapper — it adds the framework search paths that
@@ -87,7 +81,7 @@ open "dist/Agent Pulse.app"
 
 ## Documentation
 
-- [Work-status hooks](docs/hook-setup.md) — integration behavior, managed files,
-  and a manual reference for development and troubleshooting.
-- [Usage tracking](docs/usage-tracking.md) — how 5h and weekly usage are read,
-  the authentication sources, Keychain prompts, and privacy.
+- [Session monitoring and migration](docs/session-monitoring.md)
+- [Usage sources and account permissions](docs/usage-tracking.md)
+- [Notification privacy and routing](docs/notifications.md)
+- [Build validation and optional updates](docs/packaging.md)
