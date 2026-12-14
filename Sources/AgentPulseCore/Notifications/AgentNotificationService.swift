@@ -26,8 +26,8 @@ final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate
         Task {
             var host = cached
             if session.cli, session.agent == .codex, host == nil, UUID(uuidString: session.id) != nil {
-                let lock = FileManager.default.homeDirectoryForCurrentUser
-                    .appendingPathComponent(".codex/thread-writer-locks/\(session.id).lock")
+                let lock = SessionLocations().codex
+                    .appendingPathComponent("thread-writer-locks/\(session.id).lock")
                 if let output = try? await ProcessRunner.run(executable: "lsof", arguments: ["-Fp", lock.path], timeout: 2),
                    let line = output.split(separator: "\n").first(where: { $0.first == "p" }),
                    let pid = Int32(line.dropFirst()) {

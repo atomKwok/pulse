@@ -4,13 +4,15 @@ import SQLite3
 /// Only session metadata crosses into the UI. The actor serializes reads,
 /// including fallback reads on versions without the history index.
 actor SessionMonitor {
-    private let home: URL
+    private let locations: SessionLocations
+    private var index: SessionIndex?
+    private var discoverAfter = Date.distantPast
     private var previousStamp: [Date?] = []
     private var lastScan = Date.distantPast
     private var lastClaude: [Session] = []
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        self.home = home
+    init(locations: SessionLocations = SessionLocations()) {
+        self.locations = locations
     }
 
     struct ClaudeRecord: Decodable {
@@ -39,15 +41,14 @@ actor SessionMonitor {
     private var metadataPaths = Set<String>()
 
     func watchedPaths(for agents: Set<AgentKind>) -> Set<String> {
-        let db = home.appendingPathComponent(".codex/thread_history_1.sqlite").path
         var paths = Set<String>()
         if agents.contains(.claude) {
-            paths = metadataPaths.union([home.appendingPathComponent(".claude/sessions").path])
+            paths = metadataPaths.union([locations.claude.appendingPathComponent("sessions").path])
         }
         guard agents.contains(.codex) else { return paths }
-        paths.formUnion([db, db + "-wal"])
+        paths.formUnion(index?.paths ?? [])
         if previousStamp.isEmpty {
-            for folder in Self.logFolders(root: home.appendingPathComponent(".codex"), now: Date()) {
+            for folder in Self.logFolders(root: locations.codex, now: Date()) {
                 paths.insert(folder.path)
                 let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
                 for name in files.suffix(64) where name.hasSuffix(".jsonl") {
@@ -59,7 +60,7 @@ actor SessionMonitor {
     }
 
     func claude() -> [Session] {
-        let folder = home.appendingPathComponent(".claude/sessions")
+        let folder = locations.claude.appendingPathComponent("sessions")
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         metadataPaths = Set(files.filter { $0.pathExtension == "json" }.map(\.path))
         var sessions: [Session] = []
@@ -81,14 +82,19 @@ actor SessionMonitor {
     }
 
     func codex(now: Date = Date()) -> [Session]? {
-        let root = home.appendingPathComponent(".codex")
-        let db = root.appendingPathComponent("thread_history_1.sqlite")
-        let stamp = [db, URL(fileURLWithPath: db.path + "-wal")].map {
-            (try? $0.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let root = locations.codex
+        if now >= discoverAfter {
+            let found = SessionIndex.discover(in: root)
+            if found != index { previousStamp = [] }
+            index = found
+            discoverAfter = now.addingTimeInterval(found == nil ? 10 : 60)
         }
-        if stamp[0] != nil {
+        if let index {
+            let stamp = index.paths.map { path in
+                (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            }
             guard stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
-            if let rows = Self.indexed(root: root, now: now) {
+            if let rows = Self.indexed(root: root, now: now, index: index) {
                 previousStamp = rows.isEmpty ? [] : stamp
                 lastScan = now
                 return rows.isEmpty ? Self.rollouts(root: root, now: now) : rows
@@ -99,16 +105,17 @@ actor SessionMonitor {
         return Self.rollouts(root: root, now: now)
     }
 
-    static func indexed(root: URL, now: Date) -> [Session]? {
+    static func indexed(root: URL, now: Date, index: SessionIndex? = nil) -> [Session]? {
+        guard let index = index ?? SessionIndex.discover(in: root) else { return nil }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(root.appendingPathComponent("thread_history_1.sqlite").path, &db,
+        guard sqlite3_open_v2(index.history.path, &db,
                               SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
         sqlite3_busy_timeout(db, 150)
         var attach: OpaquePointer?
         defer { sqlite3_finalize(attach) }
         guard sqlite3_prepare_v2(db, "ATTACH DATABASE ? AS catalog", -1, &attach, nil) == SQLITE_OK else { return nil }
-        let path = root.appendingPathComponent("state_5.sqlite").path
+        let path = index.catalog.path
         guard FileManager.default.fileExists(atPath: path),
               path.withCString({ ptr in
                   sqlite3_bind_text(attach, 1, ptr, -1, nil)

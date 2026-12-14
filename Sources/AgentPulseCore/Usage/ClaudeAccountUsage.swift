@@ -6,7 +6,8 @@ actor ClaudeAccountUsage: UsageProbing {
 
     func fetch(trigger: RefreshTrigger) async -> AgentUsageSnapshot {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let profile = Self.read(home.appendingPathComponent(".claude.json"))
+        let locations = SessionLocations()
+        let profile = Self.read(locations.profile)
         let account = profile?["oauthAccount"] as? [String: Any]
         let tier = [account?["organizationRateLimitTier"], account?["userRateLimitTier"], account?["organizationType"]].compactMap { $0 as? String }.joined(separator: " ")
         let plan = ["Max", "Pro", "Team", "Enterprise", "Free"].first { tier.localizedCaseInsensitiveContains($0) }
@@ -15,7 +16,7 @@ actor ClaudeAccountUsage: UsageProbing {
             retryCLI = Date().addingTimeInterval(1800)
         }
         let url = home.appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
-        if let history = Self.read(url),
+        if !locations.customProfile, let history = Self.read(url),
            let snapshot = Self.desktop(history, org: account?["organizationUuid"] as? String, plan: plan) {
             return snapshot
         }
