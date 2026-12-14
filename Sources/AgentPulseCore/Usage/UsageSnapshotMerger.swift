@@ -3,8 +3,8 @@ import Foundation
 /// Decides whether a failed refresh should keep showing the previous usage
 /// numbers (tagged "Cached") instead of blanking to `--`.
 ///
-/// Preserving is limited so genuine auth changes still surface: rate-limit
-/// failures are always preserved (they are transient by nature), and a single
+/// Preserving is limited so genuine auth changes still surface: the store caps the
+/// age of preserved readings, and a single
 /// transient Claude auth hiccup is preserved once before the real error shows.
 enum UsageSnapshotMerger {
     struct Result: Equatable {
@@ -19,9 +19,10 @@ enum UsageSnapshotMerger {
         preservedFailureCount: Int,
         shouldPreservePrevious: Bool = true
     ) -> Result {
+        let valid = unexpired(previous, at: Date())
         guard shouldPreservePrevious,
               shouldPreserve(
-                  previous: previous,
+                  previous: valid,
                   current: current,
                   preservedFailureCount: preservedFailureCount
               )
@@ -34,10 +35,21 @@ enum UsageSnapshotMerger {
         }
 
         return Result(
-            snapshot: snapshotWithCacheDetail(previous: previous, current: current),
+            snapshot: snapshotWithCacheDetail(previous: valid, current: current),
             preservedPrevious: true,
             hasFreshUsageData: false
         )
+    }
+
+    static func unexpired(_ snapshot: AgentUsageSnapshot, at now: Date) -> AgentUsageSnapshot {
+        var result = snapshot
+        func expired(_ window: UsageWindow) -> Bool {
+            window.resetsAt.map { $0 <= now } ?? false
+        }
+        if expired(result.fiveHour) { result.fiveHour = .placeholder(.fiveHour) }
+        if expired(result.weekly) { result.weekly = .placeholder(.weekly) }
+        result.additional.removeAll(where: expired)
+        return result
     }
 
     static func hasUsageData(_ snapshot: AgentUsageSnapshot) -> Bool {
