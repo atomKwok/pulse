@@ -13,38 +13,76 @@ final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate
         center.delegate = self
         Task {
             do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
-            catch { NSLog("Notification permission unavailable: %@", error.localizedDescription) }
+            catch { NSLog("Notification permission unavailable") }
+        }
+    }
+
+    private var pending: [String: Task<Void, Never>] = [:]
+    private var recent = NoticeHistory()
+
+    func keep(_ sessions: [Session], for agent: AgentKind) {
+        let prefix = agent.rawValue + "."
+        let live = Set(sessions.map { prefix + $0.id })
+        for key in Array(pending.keys) where key.hasPrefix(prefix) && !live.contains(key) {
+            pending.removeValue(forKey: key)?.cancel()
+        }
+        for session in sessions where session.state == .idle && session.interrupted {
+            pending.removeValue(forKey: prefix + session.id)?.cancel()
+            hosts[prefix + session.id] = nil
+        }
+        hosts = hosts.filter { !$0.key.hasPrefix(prefix) || live.contains($0.key) }
+        // Capture the origin even if the session was already running at launch.
+        for session in sessions where session.cli && session.state != .idle {
+            if let pid = session.pid, hosts[prefix + session.id] == nil {
+                hosts[prefix + session.id] = Self.host(pid)
+            }
         }
     }
 
     func send(_ session: Session, _ notice: ActivityNotice) {
         let key = session.agent.rawValue + "." + session.id
-        if let pid = session.pid, session.cli, let host = Self.host(pid) { hosts[key] = host }
-        let cached = hosts[key]
+        guard recent.accept(key: key, turn: session.turn, event: notice) else { return }
+        pending.removeValue(forKey: key)?.cancel()
+        let origin = hosts[key]
         if notice == .finished { hosts[key] = nil }
         guard preferences.enabled(notice) else { return }
-        Task {
-            var host = cached
-            if session.cli, session.agent == .codex, host == nil, UUID(uuidString: session.id) != nil {
-                let lock = SessionLocations().codex
-                    .appendingPathComponent("thread-writer-locks/\(session.id).lock")
-                if let output = try? await ProcessRunner.run(executable: "lsof", arguments: ["-Fp", lock.path], timeout: 2),
-                   let line = output.split(separator: "\n").first(where: { $0.first == "p" }),
-                   let pid = Int32(line.dropFirst()) {
-                    host = Self.host(pid)
-                    if notice != .finished { hosts[key] = host }
-                }
-            }
+        pending[key] = Task { [weak self] in
+            // Skip transient starts and brief idle gaps between tool calls.
+            try? await Task.sleep(for: .milliseconds(notice == .attention ? 100 : 350))
+            guard !Task.isCancelled, let self else { return }
+            pending[key] = nil
+            guard preferences.enabled(notice) else { return }
             let content = UNMutableNotificationContent()
-            content.title = session.agent.displayName + " " + notice.rawValue.lowercased()
-            content.body = [session.project, session.source].filter { !$0.isEmpty }.joined(separator: " · ")
+            content.title = NoticeHistory.title(session, notice)
+            content.body = NoticeHistory.body(session, showProjects: preferences.showProjects)
             content.threadIdentifier = key
-            content.userInfo = ["agent": session.agent.rawValue, "host": host ?? ""]
+            content.userInfo = ["agent": session.agent.rawValue, "host": origin ?? ""]
             if preferences.playsSounds { content.sound = .default }
             do {
                 try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-            } catch { NSLog("Notification failed: %@", error.localizedDescription) }
+            } catch { NSLog("Could not deliver session notification") }
         }
+    }
+
+    func permission() async -> String {
+        switch await center.notificationSettings().authorizationStatus {
+        case .authorized, .provisional: return "Allowed"
+        case .denied: return "Blocked in System Settings"
+        default: return "Not yet allowed"
+        }
+    }
+
+    func test(_ agent: AgentKind) async -> String {
+        guard await permission() == "Allowed" else { return "Allow notifications in System Settings first." }
+        let content = UNMutableNotificationContent()
+        content.title = "Test notification"
+        content.body = "Click to open " + agent.displayName
+        content.userInfo = ["agent": agent.rawValue]
+        if preferences.playsSounds { content.sound = .default }
+        do {
+            try await center.add(UNNotificationRequest(identifier: "test." + agent.rawValue, content: content, trigger: nil))
+            return "Test submitted to Notification Center."
+        } catch { return "Unable to send the test notification." }
     }
 
     private static func host(_ pid: Int32) -> String? {
@@ -70,9 +108,9 @@ final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate
         didReceive response: UNNotificationResponse) async {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         let info = response.notification.request.content.userInfo
-        if let host = info["host"] as? String, !host.isEmpty, await HostAppOpener.open(bundleID: host) { return }
+        let host = info["host"] as? String
         guard let raw = info["agent"] as? String, let agent = AgentKind(rawValue: raw) else { return }
-        for id in await AgentAppLauncher.bundleIDCandidates(for: agent) {
+        for id in await NoticeHistory.destinations(agent, host: host) {
             if await HostAppOpener.open(bundleID: id) { return }
         }
     }

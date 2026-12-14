@@ -4,10 +4,15 @@ import Foundation
 final class NotificationPreferences: ObservableObject {
     @Published private(set) var playsSounds: Bool
 
+    @Published var showProjects: Bool {
+        didSet { defaults.set(showProjects, forKey: "notifications.showProjects") }
+    }
+
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        showProjects = defaults.object(forKey: "notifications.showProjects") as? Bool ?? true
         self.playsSounds = defaults.object(forKey: Keys.playsSounds) as? Bool ?? false
     }
 

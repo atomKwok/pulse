@@ -52,3 +52,33 @@ import Testing
         #expect(ActivityNotice.changes(from: old, to: new).isEmpty)
     }
 }
+
+@MainActor @Suite struct NoticePolicyTests {
+    @Test func duplicateScope() {
+        var history = NoticeHistory()
+        let accepted = [
+            history.accept(key: "a", turn: "1", event: .started),
+            history.accept(key: "a", turn: "1", event: .started),
+            history.accept(key: "b", turn: "1", event: .started),
+            history.accept(key: "a", turn: "2", event: .started),
+            history.accept(key: "a", turn: "2", event: .attention)
+        ]
+        #expect(accepted == [true, false, true, true, true])
+    }
+
+    @Test func privacyAndNeutralCompletion() {
+        let session = Session(id: "1", agent: .claude, project: "secret", cli: true, state: .idle)
+        let defaults = NotificationPreferencesFixtures.makeDefaults()
+        NotificationPreferences(defaults: defaults).showProjects = false
+        let saved = NotificationPreferences(defaults: defaults)
+        #expect(NoticeHistory.body(session, showProjects: saved.showProjects) == "CLI")
+        #expect(NoticeHistory.title(session, .finished).hasSuffix("is idle"))
+    }
+
+    @Test func hostPrecedesFallbackAndIsNotRepeated() {
+        let apps = AgentAppLauncher.bundleIDCandidates(for: .codex)
+        #expect(NoticeHistory.destinations(.codex, host: "terminal") == ["terminal"] + apps)
+        #expect(NoticeHistory.destinations(.codex, host: apps.first) == apps)
+        #expect(NoticeHistory.destinations(.codex, host: nil) == apps)
+    }
+}

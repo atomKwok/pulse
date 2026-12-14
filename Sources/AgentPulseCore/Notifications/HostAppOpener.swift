@@ -5,7 +5,7 @@ public enum HostAppOpener {
     @discardableResult
     public static func open(bundleID: String) async -> Bool {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else {
-            NSLog("Agent Pulse found no app for bundle id %@", bundleID)
+            NSLog("Requested application unavailable")
             return false
         }
 
@@ -13,7 +13,7 @@ public enum HostAppOpener {
             try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
             return true
         } catch {
-            NSLog("Agent Pulse could not open %@: %@", bundleID, error.localizedDescription)
+            NSLog("Could not open requested application")
             return false
         }
     }
