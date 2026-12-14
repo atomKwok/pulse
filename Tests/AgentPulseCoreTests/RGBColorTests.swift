@@ -12,7 +12,7 @@ import Testing
     }
 
     @Test func parsesWithoutLeadingHash() {
-        #expect(RGBColor(hex: "6375FF") == RGBColor.codexDefault)
+        #expect(RGBColor(hex: "00B6EF") == RGBColor.codexDefault)
     }
 
     @Test func rejectsMalformedHex() {
@@ -24,8 +24,14 @@ import Testing
 
     @Test func hexRoundTrips() {
         #expect(RGBColor(hex: "#1A2B3C")?.hex == "#1A2B3C")
-        #expect(RGBColor.claudeDefault.hex == "#EE754E")
-        #expect(RGBColor.codexDefault.hex == "#6375FF")
+        #expect(RGBColor.claudeDefault.hex == "#D97757")
+        #expect(RGBColor.codexDefault.hex == "#00B6EF")
+    }
+
+    @Test func idlePillsUseTheSelectedAccent() {
+        for accent in [RGBColor.claudeDefault, RGBColor.codexDefault, RGBColor(hex: "#123456")!] {
+            #expect(AgentPulseColors.pillStatusFill(for: .idle, brand: accent.color) == accent.color)
+        }
     }
 
     @Test func defaultsMatchBrandColors() {

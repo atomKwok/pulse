@@ -24,11 +24,17 @@ struct AgentStatusRow: View {
             HStack(spacing: 9) {
                 Button(action: openApp) {
                     HStack(spacing: 7) {
-                        Text(snapshot.agent.pillLabel)
-                            .agentPulseFont(size: 15)
-                            .foregroundStyle(.black)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(accent)
                             .frame(width: 32, height: 32)
-                            .background(accent.gradient, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay {
+                                if let symbol = AgentPulseImages.symbol(for: snapshot.agent) {
+                                    Image(nsImage: symbol).resizable().scaledToFit().padding(5)
+                                } else {
+                                    Text(snapshot.agent.pillLabel).agentPulseFont(size: 15).foregroundStyle(.white)
+                                }
+                            }
+                            .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(snapshot.agent.displayName).agentPulseFont(size: 15)
                             if let plan = usage.detail, !plan.isEmpty {
