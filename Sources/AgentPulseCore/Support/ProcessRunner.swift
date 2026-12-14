@@ -78,8 +78,10 @@ enum ProcessRunner {
 
         try process.run()
 
+        let out = Drain(stdout)
+        let err = Drain(stderr)
         if let input {
-            stdin.fileHandleForWriting.write(Data(input.utf8))
+            try stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
         }
         try? stdin.fileHandleForWriting.close()
 
@@ -93,15 +95,16 @@ enum ProcessRunner {
                 process.terminate()
                 usleep(100_000)
                 if process.isRunning {
-                    process.interrupt()
+                    kill(process.processIdentifier, SIGKILL)
                 }
+                throw ProcessRunnerError.timedOut("Timed out waiting for " + executable)
             }
         } else {
             process.waitUntilExit()
         }
 
-        let outputData = stdout.fileHandleForReading.readDataToEndOfFile()
-        let errorData = stderr.fileHandleForReading.readDataToEndOfFile()
+        let outputData = out.result()
+        let errorData = err.result()
         let output = String(decoding: outputData, as: UTF8.self)
         let error = String(decoding: errorData, as: UTF8.self)
 
@@ -130,7 +133,7 @@ enum ProcessRunner {
 
     static func pathDirectories(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        loginShellPath: String? = ProcessRunner.loginShellPath(),
+        loginShellPath: String? = ProcessRunner.cachedPath,
         homeDirectory: String = FileManager.default.homeDirectoryForCurrentUser.path
     ) -> [String] {
         var directories: [String] = []
@@ -166,6 +169,8 @@ enum ProcessRunner {
         return directories
     }
 
+    private static let cachedPath = loginShellPath()
+
     private static func loginShellPath() -> String? {
         let shellCandidates = [
             ProcessInfo.processInfo.environment["SHELL"],
@@ -186,10 +191,13 @@ enum ProcessRunner {
 
             do {
                 try process.run()
-                process.waitUntilExit()
+                let out = Drain(stdout)
+                let deadline = Date().addingTimeInterval(3)
+                while process.isRunning && Date() < deadline { usleep(20000) }
+                if process.isRunning { process.terminate(); continue }
                 guard process.terminationStatus == 0 else { continue }
 
-                let data = stdout.fileHandleForReading.readDataToEndOfFile()
+                let data = out.result()
                 let path = String(decoding: data, as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !path.isEmpty {
@@ -218,5 +226,21 @@ enum ProcessRunner {
             return homeDirectory + String(path.dropFirst())
         }
         return path
+    }
+}
+
+private final class Drain: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private var bytes = Data()
+
+    init(_ pipe: Pipe) {
+        DispatchQueue.global(qos: .utility).async { [self] in
+            bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+            done.signal()
+        }
+    }
+
+    func result() -> Data {
+        done.wait(timeout: .now() + 2) == .success ? bytes : Data()
     }
 }
