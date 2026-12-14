@@ -34,6 +34,12 @@ final class StatusItemController: NSObject {
         configureHotKey()
         #endif
         bindUpdates()
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification))
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.resizeVisibleSurfaces() }
+            }
+            .store(in: &cancellables)
         updateStatusItem()
     }
 
@@ -126,9 +132,10 @@ final class StatusItemController: NSObject {
             positionPopoverPanel(panel, size: dropdownContentSize(for: popoverHostingController))
         }
         if let panel = pinnedPanel, panel.isVisible {
-            let size = dropdownContentSize(for: pinnedHostingController)
-            let frame = NSRect(x: panel.frame.minX, y: panel.frame.maxY - size.height,
-                               width: size.width, height: size.height)
+            let screen = panel.screen ?? statusItemView?.window?.screen ?? NSScreen.main
+            let size = dropdownContentSize(for: pinnedHostingController, screen: screen)
+            let topLeft = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+            let frame = PanelBounds.frame(size: size, topLeft: topLeft, visible: screen?.visibleFrame)
             applyFrame(frame, to: panel)
         }
     }
@@ -272,14 +279,15 @@ final class StatusItemController: NSObject {
     /// screen. Asks SwiftUI's layout directly (`sizeThatFits`) — with automatic
     /// sizing disabled, the hosting view's `fittingSize` has no constraints to
     /// answer from and undersizes.
-    private func dropdownContentSize(for hostingController: NSHostingController<AnyView>?) -> NSSize {
+    private func dropdownContentSize(for hostingController: NSHostingController<AnyView>?, screen: NSScreen? = nil) -> NSSize {
         let width: CGFloat = 360
         guard let hostingController else {
             return NSSize(width: width, height: 400)
         }
 
         let fitted = hostingController.sizeThatFits(in: NSSize(width: width, height: 10_000))
-        let maxHeight = (NSScreen.main?.visibleFrame.height ?? 800) - 20
+        let display = screen ?? statusItemView?.window?.screen ?? NSScreen.main
+        let maxHeight = (display?.visibleFrame.height ?? 800) - 20
         return NSSize(width: width, height: min(max(ceil(fitted.height), 200), maxHeight))
     }
 

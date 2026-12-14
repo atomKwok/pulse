@@ -131,3 +131,9 @@ import Testing
         #expect(try ActivityFixtures.incrementalReads())
     }
 }
+
+@Suite struct DisplayTests {
+    @Test func pinnedPanelFollowsItsOwnScreen() {
+        #expect(ActivityFixtures.displayChecks())
+    }
+}
