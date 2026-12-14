@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p .build
+scratch="$(mktemp -d .build/update-tools.XXXXXX)"
+trap 'rm -rf "$scratch"' EXIT
+archive="$scratch/archive.tar.xz"
+curl -fLsS --proto '=https' --proto-redir '=https' \
+  https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-2.11.0.tar.xz -o "$archive"
+echo "34940e60a4f8a0b1c3bcbb8a6ecc15a0708b55d0b667e9a3bfc732df354bb89e  $archive" | shasum -a 256 -c -
+mkdir "$scratch/tools"
+tar -xf "$archive" -C "$scratch/tools"
+test -d "$scratch/tools/Sparkle.framework"
+test -x "$scratch/tools/bin/generate_appcast"
+if [[ -d .build/update-tools ]]; then mv .build/update-tools "$scratch/previous"; fi
+mv "$scratch/tools" .build/update-tools

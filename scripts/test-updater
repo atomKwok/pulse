@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+unset SIGNING_IDENTITY UPDATE_PUBLIC_KEY UPDATE_FEED_URL
+PULSE_OUTPUT_DIR="$(mktemp -d)"
+export PULSE_OUTPUT_DIR
+trap 'rm -rf "$PULSE_OUTPUT_DIR"' EXIT
+scripts/prepare-updater
+# The disposable public bytes and reserved domain are never used for a live check.
+export BUILD_NUMBER=4
+export UPDATE_PUBLIC_KEY="$(openssl rand -base64 32)"
+if UPDATE_FEED_URL=http://example.invalid/feed.xml scripts/build-app-bundle >/dev/null 2>&1; then
+  echo "Insecure feed accepted" >&2
+  exit 1
+fi
+UPDATE_FEED_URL=https://example.invalid/feed.xml scripts/build-app-bundle
+unset UPDATE_PUBLIC_KEY BUILD_NUMBER
+scripts/build-app-bundle

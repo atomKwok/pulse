@@ -23,3 +23,16 @@ if [[ "${UNIVERSAL:-0}" = 1 ]]; then
 fi
 codesign --verify --strict --deep "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'flags=.*runtime' >/dev/null
+
+if plutil -extract SUFeedURL raw "$plist" >/dev/null 2>&1; then
+  test -f "$contents/Frameworks/Sparkle.framework/Sparkle"
+  test -s "$contents/Resources/Sparkle-License.txt"
+  test "$(plutil -extract SURequireSignedFeed raw "$plist")" = true
+  test "$(plutil -extract SURequireFeedBundleIdentifier raw "$plist")" = true
+  test "$(plutil -extract SUEnableAutomaticChecks raw "$plist")" = false
+  plutil -extract SUPublicEDKey raw "$plist" >/dev/null
+  otool -L "$bin" | grep '@rpath/Sparkle.framework' >/dev/null
+else
+  test ! -e "$contents/Frameworks/Sparkle.framework"
+  if otool -L "$bin" | grep '@rpath/Sparkle.framework' >/dev/null; then exit 1; fi
+fi
