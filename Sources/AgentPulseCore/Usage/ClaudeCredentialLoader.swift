@@ -1,4 +1,5 @@
 import CommonCrypto
+import Security
 import Foundation
 
 /// Resolves Claude OAuth credentials from existing local auth state, in order:
@@ -159,29 +160,40 @@ struct ClaudeCredentialLoader {
             return keychainLoadOverride
         }
 
-        do {
-            let output = try ProcessRunner.runSync(
-                executable: "/usr/bin/security",
-                arguments: ["find-generic-password", "-s", keychainService, "-w"],
-                input: nil,
-                timeout: 20,
-                currentDirectory: nil
-            )
-
-            guard
-                let data = output.data(using: .utf8),
-                let object = try? JSONSerialization.jsonObject(with: data),
-                let root = object as? [String: Any]
-            else {
-                return .success(nil)
-            }
-
-            return .success(makeCredentialResult(from: root, source: .keychain))
-        } catch let error as ProcessRunnerError {
-            return mapKeychainError(error)
-        } catch {
-            return .failure(.keychainFailure("Claude Keychain lookup failed: \(error.localizedDescription)"))
+        return Self.keychainData(service: keychainService).map { item in
+            guard let item, let object = try? JSONSerialization.jsonObject(with: item.data),
+                  let root = object as? [String: Any] else { return nil }
+            return makeCredentialResult(from: root, source: .keychain)
         }
+    }
+
+    private struct Item {
+        let data: Data
+        let reference: Data
+    }
+
+    static func keychainIssue(_ status: OSStatus) -> ClaudeCredentialLoadIssue? {
+        switch status {
+        case errSecSuccess, errSecItemNotFound: return nil
+        case errSecUserCanceled, errSecAuthFailed, errSecInteractionNotAllowed:
+            return .keychainAccessDenied
+        default: return .keychainFailure("Keychain lookup failed (\(status)).")
+        }
+    }
+
+    private static func keychainData(service: String, account: String? = nil) -> Result<Item?, ClaudeCredentialLoadIssue> {
+        var query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+            kSecMatchLimit: kSecMatchLimitOne, kSecReturnData: true, kSecReturnPersistentRef: true
+        ]
+        if let account { query[kSecAttrAccount] = account }
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if let issue = keychainIssue(status) { return .failure(issue) }
+        guard let attributes = result as? [CFString: Any],
+              let data = attributes[kSecValueData] as? Data,
+              let reference = attributes[kSecValuePersistentRef] as? Data else { return .success(nil) }
+        return .success(Item(data: data, reference: reference))
     }
 
     private func loadFromEnvironment() -> ClaudeCredentialResult? {
@@ -267,30 +279,9 @@ struct ClaudeCredentialLoader {
             return desktopSafeStoragePasswordOverride
         }
 
-        do {
-            let output = try ProcessRunner.runSync(
-                executable: "/usr/bin/security",
-                arguments: [
-                    "find-generic-password",
-                    "-s", desktopSafeStorageService,
-                    "-a", desktopSafeStorageAccount,
-                    "-w",
-                ],
-                input: nil,
-                timeout: 20,
-                currentDirectory: nil
-            )
-            let password = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            return password.isEmpty ? .success(nil) : .success(password)
-        } catch let error as ProcessRunnerError {
-            switch mapKeychainError(error) {
-            case .success:
-                return .success(nil)
-            case .failure(let issue):
-                return .failure(issue)
-            }
-        } catch {
-            return .failure(.keychainFailure("Claude Desktop Keychain lookup failed: \(error.localizedDescription)"))
+        return Self.keychainData(service: desktopSafeStorageService, account: desktopSafeStorageAccount).map {
+            guard let data = $0?.data else { return nil }
+            return String(data: data, encoding: .utf8)
         }
     }
 
@@ -362,49 +353,46 @@ struct ClaudeCredentialLoader {
         return nil
     }
 
+    // Only rotate the original CLI record. A sign-in during the request
+    // may have replaced it with a different account.
+    private func unchanged(_ data: Data, _ result: ClaudeCredentialResult) -> Bool {
+        guard let value = try? JSONSerialization.jsonObject(with: data) as? NSDictionary else { return false }
+        return value.isEqual(to: result.fullData)
+    }
+
     private func saveToFile(_ result: ClaudeCredentialResult) {
         let url = credentialsFileURL()
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        guard let root = updatedFullData(for: result) else {
-            return
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys]) else {
-            return
-        }
-        try? data.write(to: url, options: .atomic)
-        // The atomic replace creates the file with default permissions; keep
-        // the credential file owner-only like the CLI does.
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        guard let root = updatedFullData(for: result),
+              let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        else { return }
+        let file = url.deletingLastPathComponent().appendingPathComponent(".rotation-" + UUID().uuidString)
+        let fd = open(file.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? FileManager.default.removeItem(at: file) }
+        do {
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard let current = try? Data(contentsOf: url), unchanged(current, result),
+                  (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false else { return }
+            if rename(file.path, url.path) != 0 { NSLog("Could not persist account refresh") }
+        } catch { NSLog("Could not write account refresh") }
     }
 
     private func saveToKeychain(_ result: ClaudeCredentialResult) {
-        if let keychainSaveOverride {
-            keychainSaveOverride(result)
-            return
-        }
-
-        guard
-            let root = updatedFullData(for: result),
-            let data = try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted]),
-            let json = String(data: data, encoding: .utf8)
-        else {
-            return
-        }
-
-        _ = try? ProcessRunner.runSync(
-            executable: "/usr/bin/security",
-            arguments: ["add-generic-password", "-U", "-s", keychainService, "-w", json],
-            input: nil,
-            timeout: 10,
-            currentDirectory: nil
-        )
+        if let keychainSaveOverride { keychainSaveOverride(result); return }
+        guard case .success(let item?) = Self.keychainData(service: keychainService),
+              unchanged(item.data, result), let root = updatedFullData(for: result),
+              let data = try? JSONSerialization.data(withJSONObject: root) else { return }
+        let query = [kSecValuePersistentRef: item.reference] as CFDictionary
+        let status = SecItemUpdate(query, [kSecValueData: data] as CFDictionary)
+        if status != errSecSuccess { NSLog("Keychain update failed (%d)", status) }
     }
 
     private func updatedFullData(for result: ClaudeCredentialResult) -> [String: Any]? {
         var root = result.fullData
-        var oauth: [String: Any] = [
-            "accessToken": result.oauth.accessToken,
-        ]
+        var oauth = root["claudeAiOauth"] as? [String: Any] ?? [:]
+        oauth["accessToken"] = result.oauth.accessToken
         if let refreshToken = result.oauth.refreshToken {
             oauth["refreshToken"] = refreshToken
         }
@@ -525,29 +513,5 @@ struct ClaudeCredentialLoader {
         }
 
         return status == kCCSuccess ? key : nil
-    }
-
-    func mapKeychainError(_ error: ProcessRunnerError) -> Result<ClaudeCredentialResult?, ClaudeCredentialLoadIssue> {
-        guard case .terminated(_, let output) = error else {
-            return .failure(.keychainFailure(error.localizedDescription))
-        }
-
-        let normalized = output.lowercased()
-        if normalized.contains("could not be found in the keychain") || normalized.contains("item could not be found") {
-            return .success(nil)
-        }
-
-        if normalized.contains("user interaction is not allowed")
-            || normalized.contains("authorization was denied")
-            || normalized.contains("user canceled")
-            || normalized.contains("user cancelled") {
-            return .failure(.keychainAccessDenied)
-        }
-
-        let message = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if message.isEmpty {
-            return .failure(.keychainFailure("Claude Keychain lookup failed."))
-        }
-        return .failure(.keychainFailure("Claude Keychain lookup failed: \(message)"))
     }
 }

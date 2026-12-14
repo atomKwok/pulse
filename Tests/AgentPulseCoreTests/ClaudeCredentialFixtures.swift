@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 @testable import AgentPulseCore
 
@@ -66,16 +67,23 @@ enum ClaudeCredentialFixtures {
         return loader.resolveCredentials(refreshKeychainAccess: refreshKeychainAccess)
     }
 
-    static func classifyKeychainTermination(_ output: String) -> KeychainMappingOutcome {
-        let loader = makeLoader()
-        switch loader.mapKeychainError(.terminated(44, output)) {
-        case .success:
-            return .notFound
-        case .failure(.keychainAccessDenied):
-            return .denied
-        case .failure:
-            return .failure
+    static func classifyKeychainStatus(_ status: OSStatus) -> KeychainMappingOutcome {
+        switch ClaudeCredentialLoader.keychainIssue(status) {
+        case nil: return .notFound
+        case .keychainAccessDenied: return .denied
+        default: return .failure
         }
+    }
+
+    static func preservesNewLogin() -> Bool {
+        let home = makeTempHome()
+        let loader = ClaudeCredentialLoader(homeDirectory: home, environment: [:], keychainLoadOverride: .success(nil))
+        writeCredentialsFile(home: home, json: sampleFileJSON)
+        guard var record = loader.loadCredentials() else { return false }
+        record.oauth.accessToken = "stale"
+        writeCredentialsFile(home: home, json: sampleFileJSON.replacingOccurrences(of: "file-token", with: "new-login"))
+        loader.saveCredentials(record)
+        return loader.loadCredentials()?.oauth.accessToken == "new-login"
     }
 
     static func needsRefresh(expiresAtMsFromNow: Double?) -> Bool {

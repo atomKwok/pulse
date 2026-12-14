@@ -1,4 +1,5 @@
 import Testing
+import Security
 
 @testable import AgentPulseCore
 
@@ -80,34 +81,15 @@ import Testing
 }
 
 @Suite struct ClaudeKeychainErrorMappingTests {
-    @Test func missingItemMapsToNotFound() {
-        let outcome = ClaudeCredentialFixtures.classifyKeychainTermination(
-            "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain."
-        )
-
-        #expect(outcome == .notFound)
+    @Test func handlesNativeStatusCodes() {
+        #expect(ClaudeCredentialFixtures.classifyKeychainStatus(errSecItemNotFound) == .notFound)
+        #expect(ClaudeCredentialFixtures.classifyKeychainStatus(errSecInteractionNotAllowed) == .denied)
+        #expect(ClaudeCredentialFixtures.classifyKeychainStatus(errSecUserCanceled) == .denied)
+        #expect(ClaudeCredentialFixtures.classifyKeychainStatus(errSecDecode) == .failure)
     }
 
-    @Test func deniedInteractionMapsToDenied() {
-        let outcome = ClaudeCredentialFixtures.classifyKeychainTermination(
-            "security: SecKeychainItemCopyContent: User interaction is not allowed."
-        )
-
-        #expect(outcome == .denied)
-    }
-
-    @Test func userCancelMapsToDenied() {
-        let outcome = ClaudeCredentialFixtures.classifyKeychainTermination(
-            "security: The authorization was denied since the user canceled the operation."
-        )
-
-        #expect(outcome == .denied)
-    }
-
-    @Test func unknownErrorMapsToFailure() {
-        let outcome = ClaudeCredentialFixtures.classifyKeychainTermination("security: unexpected explosion")
-
-        #expect(outcome == .failure)
+    @Test func staleRefreshCannotOverwriteAnotherLogin() {
+        #expect(ClaudeCredentialFixtures.preservesNewLogin())
     }
 }
 

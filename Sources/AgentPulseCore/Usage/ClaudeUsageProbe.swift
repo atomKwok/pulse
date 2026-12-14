@@ -10,7 +10,16 @@ final class ClaudeUsageProbe: @unchecked Sendable {
     private let credentialLoader: ClaudeCredentialLoader
     private let apiClient: ClaudeAPIClient
     private let lock = NSLock()
-    private var desktopCredentialsCache: ClaudeCredentialResult?
+    struct DesktopRefresh {
+        let original: ClaudeOAuthCredentials
+        let updated: ClaudeCredentialResult
+
+        func match(_ candidate: ClaudeCredentialResult) -> ClaudeCredentialResult? {
+            candidate.source == .desktop && candidate.oauth == original ? updated : nil
+        }
+    }
+
+    private var desktopCredentialsCache: DesktopRefresh?
 
     init(
         credentialLoader: ClaudeCredentialLoader = ClaudeCredentialLoader(),
@@ -34,13 +43,14 @@ final class ClaudeUsageProbe: @unchecked Sendable {
                 throw ProcessRunnerError.invalidResponse("Claude credentials not found.")
             }
 
+            let original = credentials.oauth
             if credentialLoader.needsRefresh(credentials.oauth) {
                 if credentials.source == .environment {
                     // setup-token style credentials have no refresh flow; use them as-is
-                } else if let cached = cachedDesktopCredentials(), !credentialLoader.needsRefresh(cached.oauth) {
+                } else if let cached = cachedDesktopCredentials()?.match(credentials), !credentialLoader.needsRefresh(cached.oauth) {
                     credentials = cached
                 } else if credentials.oauth.refreshToken != nil {
-                    credentials = try await refreshAndRemember(credentials)
+                    credentials = try await refreshAndRemember(credentials, original: original)
                 } else {
                     throw ProcessRunnerError.invalidResponse("Claude session expired; log in again.")
                 }
@@ -56,7 +66,7 @@ final class ClaudeUsageProbe: @unchecked Sendable {
                 if shouldRetryAfterAuthenticationError(error),
                    credentials.source != .environment,
                    credentials.oauth.refreshToken != nil {
-                    credentials = try await refreshAndRemember(credentials)
+                    credentials = try await refreshAndRemember(credentials, original: original)
                     usage = try await apiClient.fetchUsage(credentials.oauth.accessToken)
                 } else {
                     throw error
@@ -69,21 +79,21 @@ final class ClaudeUsageProbe: @unchecked Sendable {
         }
     }
 
-    private func refreshAndRemember(_ credentials: ClaudeCredentialResult) async throws -> ClaudeCredentialResult {
+    private func refreshAndRemember(_ credentials: ClaudeCredentialResult, original: ClaudeOAuthCredentials) async throws -> ClaudeCredentialResult {
         let refreshed = try await apiClient.refreshToken(credentials, credentialLoader)
         if refreshed.source == .desktop {
-            setCachedDesktopCredentials(refreshed)
+            setCachedDesktopCredentials(DesktopRefresh(original: original, updated: refreshed))
         }
         return refreshed
     }
 
-    private func cachedDesktopCredentials() -> ClaudeCredentialResult? {
+    private func cachedDesktopCredentials() -> DesktopRefresh? {
         lock.lock()
         defer { lock.unlock() }
         return desktopCredentialsCache
     }
 
-    private func setCachedDesktopCredentials(_ credentials: ClaudeCredentialResult?) {
+    private func setCachedDesktopCredentials(_ credentials: DesktopRefresh?) {
         lock.lock()
         defer { lock.unlock() }
         desktopCredentialsCache = credentials
