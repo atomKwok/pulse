@@ -19,8 +19,10 @@ final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate
 
     private var pending: [String: Task<Void, Never>] = [:]
     private var recent = NoticeHistory()
+    private var states: [AgentKind: [String: AgentState]] = [:]
 
     func keep(_ sessions: [Session], for agent: AgentKind) {
+        states[agent] = sessions.reduce(into: [:]) { $0[$1.id] = $1.state }
         let prefix = agent.rawValue + "."
         let live = Set(sessions.map { prefix + $0.id })
         for key in Array(pending.keys) where key.hasPrefix(prefix) && !live.contains(key) {
@@ -51,7 +53,7 @@ final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate
             try? await Task.sleep(for: .milliseconds(notice == .attention ? 100 : 350))
             guard !Task.isCancelled, let self else { return }
             pending[key] = nil
-            guard preferences.enabled(notice) else { return }
+            guard preferences.enabled(notice), NoticeHistory.relevant(notice, state: states[session.agent]?[session.id]) else { return }
             let content = UNMutableNotificationContent()
             content.title = NoticeHistory.title(session, notice)
             content.body = NoticeHistory.body(session, showProjects: preferences.showProjects)

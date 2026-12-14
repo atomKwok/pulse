@@ -54,6 +54,13 @@ import Testing
 }
 
 @MainActor @Suite struct NoticePolicyTests {
+    @Test func resumedAndClosedSessionsInvalidatePendingAlerts() {
+        #expect(!NoticeHistory.relevant(.attention, state: .working))
+        #expect(!NoticeHistory.relevant(.started, state: nil))
+        #expect(!NoticeHistory.relevant(.finished, state: .waiting))
+        #expect(NoticeHistory.relevant(.attention, state: .waiting))
+    }
+
     @Test func duplicateScope() {
         var history = NoticeHistory()
         let accepted = [

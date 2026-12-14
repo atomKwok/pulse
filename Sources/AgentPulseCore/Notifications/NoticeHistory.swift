@@ -10,6 +10,14 @@ struct NoticeHistory {
         return true
     }
 
+    static func relevant(_ notice: ActivityNotice, state: AgentState?) -> Bool {
+        switch notice {
+        case .attention: return state == .waiting
+        case .finished: return state == .idle
+        case .started: return state == .working
+        }
+    }
+
     static func title(_ session: Session, _ notice: ActivityNotice) -> String {
         // Desktop and CLI status files also return to idle on cancellation.
         let action = session.agent == .claude && notice == .finished ? "is idle" : notice.rawValue.lowercased()
