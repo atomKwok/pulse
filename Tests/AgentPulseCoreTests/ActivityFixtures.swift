@@ -32,6 +32,11 @@ enum ActivityFixtures {
         INSERT INTO thread_turns VALUES('one','a','completed',unixepoch(),unixepoch(),1),
            ('one','b','inProgress',unixepoch(),NULL,2), ('two','c','interrupted',unixepoch(),unixepoch(),1);
         """)
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("state_5.sqlite"),
+                                         to: folder.appendingPathComponent("state_12.sqlite"))
+        create("state_13.sqlite", "CREATE TABLE threads(id)")
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("thread_history_1.sqlite"),
+                                         to: folder.appendingPathComponent("thread_history_10.sqlite"))
         return SessionMonitor.indexed(root: folder, now: Date())
     }
 
