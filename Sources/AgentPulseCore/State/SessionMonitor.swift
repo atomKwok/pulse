@@ -21,6 +21,8 @@ actor SessionMonitor {
         let status: String?
         let startedAt: Double?
         let kind: String?
+        let projectName: String?
+        let name: String?
 
         var session: Session {
             let state: AgentState
@@ -30,7 +32,7 @@ actor SessionMonitor {
             default: state = .idle
             }
             return Session(id: sessionId, agent: .claude, project: URL(fileURLWithPath: cwd).lastPathComponent,
-                           cli: entrypoint != "claude-desktop", pid: pid, state: state)
+                           cli: entrypoint != "claude-desktop", pid: pid, state: state, projectName: projectName, sessionName: name)
         }
     }
 
@@ -116,9 +118,19 @@ actor SessionMonitor {
         defer { sqlite3_finalize(statement) }
         // A crashed writer can leave inProgress behind. Only consider the
         // latest turn per local thread, with a bounded recovery horizon.
+        // Older catalogs may have neither named threads nor project assignments.
+        func supports(_ query: String) -> Bool {
+            var probe: OpaquePointer?
+            defer { sqlite3_finalize(probe) }
+            return sqlite3_prepare_v2(db, query, -1, &probe, nil) == SQLITE_OK
+        }
+        let name = supports("SELECT name FROM catalog.threads") ? "t.name" : "NULL"
+        let hasProjects = supports("SELECT p.name FROM catalog.projects p JOIN catalog.threads t ON t.project_id=p.id")
         let sql = """
-        SELECT t.id, t.cwd, t.source, u.status, u.turn_id, coalesce(u.completed_at,u.started_at), t.rollout_path
+        SELECT t.id, t.cwd, t.source, u.status, u.turn_id, coalesce(u.completed_at,u.started_at), t.rollout_path,
+               \(hasProjects ? "p.name" : "NULL"), \(name)
         FROM thread_turns u JOIN catalog.threads t ON t.id=u.thread_id
+        \(hasProjects ? "LEFT JOIN catalog.projects p ON p.id=t.project_id" : "")
         WHERE t.archived=0 AND t.source IN ('cli','vscode','exec')
           AND (u.started_at >= ? OR u.completed_at >= ?)
         ORDER BY u.started_at DESC, u.rollout_ordinal DESC
@@ -143,7 +155,7 @@ actor SessionMonitor {
                         || sessions.count < 6 else { continue }
                 var session = Session(id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
                                       cli: text(2) != "vscode", state: busy ? .working : .idle, turn: text(4),
-                                      interrupted: status != "completed")
+                                      interrupted: status != "completed", projectName: text(7), sessionName: text(8))
                 let path = text(6)
                 if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
                    let state = tailState(URL(fileURLWithPath: path)), state.state == .waiting {
@@ -201,7 +213,8 @@ actor SessionMonitor {
                       let latest = tailState(file) else { return nil }
                 return Session(id: id, agent: .codex, project: URL(fileURLWithPath: cwd).lastPathComponent,
                                cli: source == "cli" || source == "exec", state: latest.state,
-                               turn: latest.turn, interrupted: latest.interrupted)
+                               turn: latest.turn, interrupted: latest.interrupted,
+                               projectName: meta["project_name"] as? String, sessionName: meta["name"] as? String)
             }
         }
     }

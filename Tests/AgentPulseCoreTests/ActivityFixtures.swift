@@ -4,7 +4,7 @@ import SwiftUI
 @testable import AgentPulseCore
 
 enum ActivityFixtures {
-    static func indexed() throws -> [Session]? {
+    static func indexed(named: Bool = false) throws -> [Session]? {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -14,9 +14,18 @@ enum ActivityFixtures {
             sqlite3_open(folder.appendingPathComponent(name).path, &db)
             sqlite3_exec(db, sql, nil, nil, nil)
         }
+        let metadata = named ? """
+        ALTER TABLE threads ADD COLUMN project_id;
+        ALTER TABLE threads ADD COLUMN name;
+        CREATE TABLE projects(id, name);
+        INSERT INTO projects VALUES('a','Snowcap');
+        UPDATE threads SET project_id='a', cwd='/tmp/Repo', name='Build' WHERE id='two';
+        UPDATE threads SET name='Review' WHERE id='one';
+        """ : ""
         create("state_5.sqlite", """
         CREATE TABLE threads(id, cwd, source, archived, rollout_path);
         INSERT INTO threads VALUES('one','/tmp/one','cli',0,''), ('two','/tmp/two','vscode',0,'');
+        \(metadata)
         """)
         create("thread_history_1.sqlite", """
         CREATE TABLE thread_turns(thread_id, turn_id, status, started_at, completed_at, rollout_ordinal);
@@ -27,7 +36,7 @@ enum ActivityFixtures {
     }
 
     static func claude(_ status: String) throws -> Session {
-        let json = #"{"pid":42,"sessionId":"s","cwd":"/tmp/project","entrypoint":"cli","status":"\#(status)"}"#
+        let json = #"{"pid":42,"sessionId":"s","cwd":"/tmp/project","entrypoint":"cli","name":"Review","status":"\#(status)"}"#
         return try JSONDecoder().decode(SessionMonitor.ClaudeRecord.self, from: Data(json.utf8)).session
     }
 

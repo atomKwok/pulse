@@ -66,12 +66,20 @@ struct AgentStatusRow: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(snapshot.sessions) { item in
-                            HStack {
-                                Text(item.project.isEmpty ? "Untitled" : item.project).lineLimit(1).truncationMode(.middle)
-                                Text(item.source).foregroundStyle(.secondary)
-                                Spacer()
-                                Text(item.state.displayName).foregroundStyle(.secondary)
-                            }.frame(height: 25)
+                            HStack(spacing: 5) {
+                                Text(item.project.isEmpty ? "Untitled" : item.project)
+                                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: 90, alignment: .leading)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Text("· " + item.source).foregroundStyle(.secondary).fixedSize()
+                                if let name = item.displayName {
+                                    Text("·").foregroundStyle(.secondary)
+                                    Text(name).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                                Text(item.state.displayName).foregroundStyle(.secondary).fixedSize()
+                            }
+                            .frame(height: 25)
+                            .help(item.rowLabel)
                         }
                     }
                 }.frame(height: CGFloat(min(snapshot.sessions.count, 4)) * 25)
