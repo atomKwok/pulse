@@ -10,9 +10,9 @@ struct AgentPulseSettingsView: View {
     @State private var tab = "General"
     @State private var permission = "Checking…"
     @State private var testResult: String?
-    private let sections = ["General", "Appearance", "Notifications", "Privacy"]
+    private let sections = ["General", "Appearance", "Notifications", "Privacy", "Diagnostics", "About"]
     private let icons = ["General": "slider.horizontal.3", "Appearance": "paintpalette",
-                         "Notifications": "bell", "Privacy": "lock"]
+                         "Notifications": "bell", "Privacy": "lock", "Diagnostics": "stethoscope", "About": "info.circle"]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -54,6 +54,7 @@ struct AgentPulseSettingsView: View {
                     Text("Usage refreshes every 5 minutes in the background and every minute while the panel is open. Use the refresh button to check now.")
                         .foregroundStyle(.secondary)
                 case "Appearance":
+                    PillPreview(appearance: runtime.appearance, agents: activeAgentSettings.activeAgents)
                     BrandColorSettings(appearance: runtime.appearance)
                     Divider()
                     Text("Activity").agentPulseFont(size: 15)
@@ -62,6 +63,15 @@ struct AgentPulseSettingsView: View {
                             Circle().fill(AgentPulseColors.pillStatusFill(for: state, brand: .primary)).frame(width: 12, height: 12)
                             Text(state.displayName)
                         }
+                    }
+                case "Diagnostics":
+                    DiagnosticsView(health: runtime.health, usage: runtime.usageStore,
+                                    agents: activeAgentSettings.activeAgents, permission: permission)
+                case "About":
+                    Text("Agent Pulse " + AgentPulseVersion.current).agentPulseFont(size: 18)
+                    Text("Menu bar session activity and account usage for macOS.")
+                    if let url = Bundle.main.url(forResource: "OFL", withExtension: "txt") {
+                        Button("Bricolage Grotesque license") { NSWorkspace.shared.open(url) }
                     }
                 case "Privacy":
                     Toggle("Show project names in notifications", isOn: $notificationPreferences.showProjects)
