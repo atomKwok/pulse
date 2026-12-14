@@ -87,3 +87,14 @@ import Testing
         #expect(ClaudeUsageFixtures.formatTier("claude_team") == "claude_team")
     }
 }
+
+@Suite struct DesktopCacheTests {
+    @Test func ignoresAnotherAccountOrSource() {
+        let original = ClaudeCredentialFixtures.keychainCredentials(accessToken: "first")
+        let cache = ClaudeUsageProbe.DesktopRefresh(original: original.oauth, updated: original)
+        #expect(cache.match(original) == nil)
+        var changed = ClaudeCredentialResult(oauth: original.oauth, source: .desktop, fullData: [:])
+        changed.oauth.accessToken = "second"
+        #expect(cache.match(changed) == nil)
+    }
+}
