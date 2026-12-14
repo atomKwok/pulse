@@ -8,6 +8,11 @@ struct AgentPulseSettingsView: View {
     @State private var login = LaunchAtLoginService.live().health
     @State private var issue: String?
     @State private var tab = "General"
+    @State private var permission = "Checking…"
+    @State private var testResult: String?
+    private let sections = ["General", "Appearance", "Notifications", "Privacy"]
+    private let icons = ["General": "slider.horizontal.3", "Appearance": "paintpalette",
+                         "Notifications": "bell", "Privacy": "lock"]
 
     var body: some View {
         HStack(spacing: 0) {
@@ -16,9 +21,9 @@ struct AgentPulseSettingsView: View {
                     Image(nsImage: image).resizable().frame(width: 48, height: 48)
                 }
                 Text("Agent Pulse").agentPulseFont(size: 20)
-                ForEach(["General", "Appearance", "Notifications"], id: \.self) { name in
+                ForEach(sections, id: \.self) { name in
                     Button { tab = name } label: {
-                        Label(name, systemImage: name == "General" ? "slider.horizontal.3" : name == "Appearance" ? "paintpalette" : "bell")
+                        Label(name, systemImage: icons[name] ?? "gear")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(9)
                             .background(Color.primary.opacity(tab == name ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain)
@@ -58,6 +63,15 @@ struct AgentPulseSettingsView: View {
                             Text(state.displayName)
                         }
                     }
+                case "Privacy":
+                    Toggle("Show project names in notifications", isOn: $notificationPreferences.showProjects)
+                    Text("This applies to future alerts. Delivered notifications stay in Notification Center.")
+                        .foregroundStyle(.secondary)
+                    Divider()
+                    Text("Local activity").agentPulseFont(size: 15)
+                    Text("Enabled agents use local session files and databases. Recent log entries can contain conversation text. Agent Pulse keeps activity and usage in memory and does not save transcripts.")
+                    Text("Account usage").agentPulseFont(size: 15)
+                    Text("Usage checks use signed-in clients and recent local readings. The compatibility fallback can access Keychain and refresh existing credentials with the provider.")
                 default:
                     ForEach(ActivityNotice.allCases, id: \.rawValue) { event in
                         Toggle(event.rawValue, isOn: Binding(get: { notificationPreferences.enabled(event) },
@@ -66,16 +80,30 @@ struct AgentPulseSettingsView: View {
                     Divider()
                     Toggle("Play sounds", isOn: Binding(get: { notificationPreferences.playsSounds },
                         set: { _ = notificationPreferences.setPlaysSounds($0) }))
-                    Text("Alerts include project names. Click an alert to open the originating app when available.")
+                    Text("Click an alert to open the originating app when available. Claude reports idle after both completion and interruption.")
                         .foregroundStyle(.secondary)
-                    Button("System notification settings") { NotificationSettings.open() }
+                    HStack {
+                        Text(permission)
+                        Spacer()
+                        Button("System Settings") { NotificationSettings.open() }
+                    }
+                    HStack {
+                        ForEach(activeAgentSettings.activeAgents) { agent in
+                            Button("Test " + agent.displayName) {
+                                Task { testResult = await runtime.notifications.test(agent) }
+                            }
+                        }
+                    }
+                    if let testResult { Text(testResult).foregroundStyle(.secondary) }
                 }
                 Spacer()
             }.toggleStyle(.switch).padding(28).frame(maxWidth: .infinity, alignment: .leading)
         }
         .agentPulseFont(size: 14)
+        .task(id: tab) { permission = await runtime.notifications.permission() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login = LaunchAtLoginService.live().health
+            Task { permission = await runtime.notifications.permission() }
         }
     }
 }

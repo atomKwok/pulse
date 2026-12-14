@@ -9,7 +9,7 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
     let hotkeySettings = HotkeySettings()
     let notificationPreferences = NotificationPreferences()
     let appLauncher = AgentAppLauncher()
-    private let notifications: AgentNotificationService
+    let notifications: AgentNotificationService
     private var monitoring: Task<Void, Never>?
 
     override init() {
@@ -39,6 +39,7 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
         monitoring?.cancel()
         let agents = Set(activeAgentSettings.activeAgents)
         store.restrict(to: agents)
+        for agent in AgentKind.allCases where !agents.contains(agent) { notifications.keep([], for: agent) }
         let monitor = SessionMonitor()
         monitoring = Task { [weak self] in
             let changes = SessionChanges()
@@ -59,6 +60,7 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
 
     private func update(_ agent: AgentKind, _ sessions: [Session]) {
         guard !Task.isCancelled else { return }
+        notifications.keep(sessions, for: agent)
         store.update(agent, sessions: sessions) { session, notice in
             if activeAgentSettings.isActive(agent) { notifications.send(session, notice) }
         }
