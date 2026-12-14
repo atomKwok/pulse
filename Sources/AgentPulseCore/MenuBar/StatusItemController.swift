@@ -63,7 +63,6 @@ final class StatusItemController: NSObject {
 
     private func makeDropdownView(dismiss: @escaping () -> Void) -> AgentStatusPanel {
         AgentStatusPanel(
-            runtime: runtime,
             store: runtime.store,
             usageStore: runtime.usageStore,
             appearance: runtime.appearance,
@@ -72,6 +71,7 @@ final class StatusItemController: NSObject {
             openSettings: { [weak self] in
                 self?.showSettingsWindow()
             },
+            resize: { [weak self] in self?.scheduleActiveAgentUpdate() },
             dismiss: dismiss
         )
     }
@@ -164,7 +164,7 @@ final class StatusItemController: NSObject {
             let usage = runtime.usageStore.snapshot(for: snapshot.agent)
             return MenuBarPillBuilder.pill(
                 agent: snapshot.agent,
-                effectiveState: runtime.store.effectiveState(for: snapshot),
+                effectiveState: snapshot.state,
                 fiveHour: usage.fiveHour.usedPercentage ?? (usage.weekly.usedPercentage == nil ? usage.additional.first { $0.kind == .individual }?.usedPercentage : nil),
                 weekly: usage.weekly.usedPercentage
             )

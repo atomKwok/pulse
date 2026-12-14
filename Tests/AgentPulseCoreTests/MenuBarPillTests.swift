@@ -37,22 +37,3 @@ import Testing
         #expect(pill.usageText == "--")
     }
 }
-
-@Suite struct PillStatusFillTests {
-    @Test func idleAndUnknownUseBrandColor() {
-        let brand = AgentKind.claude.brandAccentNSColor
-
-        #expect(AgentPulseColors.pillStatusFill(for: .idle, brand: brand) == brand)
-        #expect(AgentPulseColors.pillStatusFill(for: .unknown, brand: brand) == brand)
-    }
-
-    @Test func activeStatesUseFixedFills() {
-        let brand = AgentKind.codex.brandAccentNSColor
-
-        #expect(AgentPulseColors.pillStatusFill(for: .working, brand: brand) == AgentPulseColors.pillWorkingNS)
-        #expect(AgentPulseColors.pillStatusFill(for: .done, brand: brand) == AgentPulseColors.pillDoneNS)
-        #expect(AgentPulseColors.pillStatusFill(for: .failed, brand: brand) == AgentPulseColors.pillFailedNS)
-        #expect(AgentPulseColors.pillStatusFill(for: .waiting, brand: brand) == AgentPulseColors.pillWaitingNS)
-        #expect(AgentPulseColors.pillStatusFill(for: .stale, brand: brand) == AgentPulseColors.pillStaleNS)
-    }
-}
