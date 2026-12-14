@@ -34,7 +34,7 @@ final class StatusItemController: NSObject {
         updateStatusItem()
     }
 
-    deinit {
+    isolated deinit {
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
         }

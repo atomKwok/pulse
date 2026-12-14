@@ -32,7 +32,7 @@ struct AgentPulseSettingsView: View {
                 switch tab {
                 case "General":
                     Picker("Show in menu bar", selection: Binding(get: { activeAgentSettings.selection },
-                        set: runtime.setActiveAgentSelection)) {
+                        set: { runtime.setActiveAgentSelection($0) })) {
                         ForEach(ActiveAgentSelection.allCases) { Text($0.displayName).tag($0) }
                     }.pickerStyle(.segmented)
                     Divider()

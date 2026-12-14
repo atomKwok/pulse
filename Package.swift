@@ -1,8 +1,6 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
-
-let swift5Mode: [SwiftSetting] = [.swiftLanguageMode(.v5)]
 
 let package = Package(
     name: "agent-pulse",
@@ -16,20 +14,17 @@ let package = Package(
         .target(
             name: "AgentPulseCore",
             path: "Sources/AgentPulseCore",
-            exclude: ["Resources"],
-            swiftSettings: swift5Mode
+            exclude: ["Resources"]
         ),
         .executableTarget(
             name: "AgentPulse",
             dependencies: ["AgentPulseCore"],
-            path: "Sources/AgentPulse",
-            swiftSettings: swift5Mode
+            path: "Sources/AgentPulse"
         ),
         .testTarget(
             name: "AgentPulseCoreTests",
             dependencies: ["AgentPulseCore"],
-            path: "Tests/AgentPulseCoreTests",
-            swiftSettings: swift5Mode
+            path: "Tests/AgentPulseCoreTests"
         ),
     ]
 )

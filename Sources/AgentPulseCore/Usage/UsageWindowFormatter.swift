@@ -57,7 +57,7 @@ enum UsageWindowFormatter {
             return "Not updated yet"
         }
         if now.timeIntervalSince(lastUpdated) < 60 { return "Updated just now" }
-        let relative = RelativeTimeFormatter.shared.localizedString(for: lastUpdated, relativeTo: now)
+        let relative = RelativeTimeFormatter.abbreviated.localizedString(for: lastUpdated, relativeTo: now)
         return "Updated \(relative)"
     }
 
