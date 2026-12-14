@@ -52,3 +52,22 @@ import Testing
         #expect(settings.isActive(.codex))
     }
 }
+
+@Suite struct SelectionMonitorTests {
+    @Test func disabledSourcesAreNotWatched() async {
+        let monitor = SessionMonitor()
+        let paths = await monitor.watchedPaths(for: [.claude])
+        #expect(paths.count == 1)
+        #expect(paths.first?.hasSuffix(".claude/sessions") == true)
+        #expect(await monitor.watchedPaths(for: []).isEmpty)
+    }
+
+    @MainActor @Test func reactivationStartsQuietly() {
+        let store = AgentStatusStore()
+        let session = Session(id: "a", agent: .claude, project: "p", cli: false, state: .working)
+        store.update(.claude, sessions: []) { _, _ in }
+        store.restrict(to: [.codex])
+        store.update(.claude, sessions: [session]) { _, _ in Issue.record("Replayed an existing session") }
+        #expect(store.snapshots[.claude]?.state == .working)
+    }
+}

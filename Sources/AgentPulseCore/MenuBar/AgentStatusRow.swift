@@ -1,152 +1,94 @@
 import SwiftUI
 
 struct AgentStatusRow: View {
-    var snapshot: AgentStatusSnapshot
-    var effectiveState: AgentState
-    var usage: AgentUsageSnapshot
-    var availability: UsageAvailability
-    var accent: Color
-    var now: Date
-    var isAppUnavailable: Bool = false
-    var openApp: () -> Void = {}
+    let snapshot: AgentStatusSnapshot
+    let usage: AgentUsageSnapshot
+    let availability: UsageAvailability
+    let accent: Color
+    let isAppUnavailable: Bool
+    let resize: () -> Void
+    let openApp: () -> Void
+    @State private var expanded = false
+    @State private var limits = false
 
-    @State private var isHovered = false
-
-    private let dotSize: CGFloat = 12
-    private let detailIndent: CGFloat = 22
-    private let hoverInset: CGFloat = 8
+    private var indicator: Color {
+        switch snapshot.state {
+        case .working: return .mint
+        case .waiting: return .orange
+        case .idle: return .secondary
+        }
+    }
 
     var body: some View {
-        Button(action: openApp) {
-            rowContent
-                .padding(hoverInset)
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(isHovered ? 0.06 : 0))
-                )
-                // Track hover here, on the padded content, so the hover region
-                // is exactly the highlighted rectangle; outside the negative
-                // padding it would be inset by hoverInset on every edge.
-                .onHover { hovering in
-                    isHovered = hovering
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 9) {
+                Button(action: openApp) {
+                    HStack(spacing: 7) {
+                        Text(snapshot.agent.pillLabel)
+                            .agentPulseFont(size: 15)
+                            .foregroundStyle(.black)
+                            .frame(width: 32, height: 32)
+                            .background(accent.gradient, in: RoundedRectangle(cornerRadius: 10))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(snapshot.agent.displayName).agentPulseFont(size: 15)
+                            if let plan = usage.detail, !plan.isEmpty {
+                                Text(plan).lineLimit(1).help(plan).foregroundStyle(.secondary).agentPulseFont(size: 11)
+                            }
+                        }
+                    }
                 }
-        }
-        .buttonStyle(.plain)
-        // Cancel the hit-target padding so the row occupies the same footprint
-        // as before it became a button.
-        .padding(-hoverInset)
-        .animation(.easeOut(duration: 0.12), value: isHovered)
-        .help("Open \(snapshot.agent.displayName)")
-    }
-
-    private var rowContent: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            // Baseline-aligned so the dot tracks the title text itself; the
-            // display font's uneven line box makes plain center alignment sit
-            // the dot visibly high.
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: dotSize, height: dotSize)
-                    // Rest the circle on the baseline, centered on the title's
-                    // cap-height band.
-                    .alignmentGuide(.firstTextBaseline) { _ in dotSize - 1 }
-                Text(snapshot.agent.displayName)
-                    .agentPulseFont(size: 15)
+                .buttonStyle(.plain)
+                .help("Open " + snapshot.agent.displayName)
                 Spacer()
-                if isAppUnavailable {
-                    Text("App not found")
-                        .agentPulseFont(size: 11)
-                        .foregroundStyle(.orange)
-                        .transition(.opacity)
-                } else {
-                    Text(effectiveState.displayName)
-                        .agentPulseFont(size: 11)
-                        .foregroundStyle(effectiveState.color)
+                Circle().fill(indicator).frame(width: 7, height: 7)
+                Text(snapshot.state.displayName).agentPulseFont(size: 12)
+            }
+            if isAppUnavailable { Text("App not found").foregroundStyle(.secondary) }
+            if usage.windows.isEmpty {
+                Text(UsageWindowFormatter.availabilityMessage(availability) ?? "Checking usage…")
+                    .foregroundStyle(.secondary).lineLimit(2)
+            }
+            ForEach([usage.fiveHour, usage.weekly].filter { $0.usedPercentage != nil }) { window in
+                UsageBar(label: window.id, window: window, accent: accent)
+            }
+            HStack {
+                disclosure("\(snapshot.sessions.count) " + (snapshot.sessions.count == 1 ? "session" : "sessions"), $expanded)
+                    .disabled(snapshot.sessions.isEmpty)
+                Spacer()
+                if !usage.additional.isEmpty { disclosure("Other limits", $limits) }
+            }
+            if limits {
+                ForEach(usage.additional) { window in
+                    UsageBar(label: window.id, window: window, accent: accent)
                 }
             }
-            .animation(.easeOut(duration: 0.15), value: isAppUnavailable)
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: "folder")
-                        .foregroundStyle(.secondary)
-                    Text(snapshot.project ?? "No project")
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .agentPulseFont(size: 11)
-                .foregroundStyle(.secondary)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                        .foregroundStyle(.secondary)
-                    Text("\(snapshot.event) · \(relativeTime)")
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .agentPulseFont(size: 11)
-                .foregroundStyle(.secondary)
-
-                usageSection
-                    .padding(.top, 2)
+            if expanded && !snapshot.sessions.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(snapshot.sessions) { item in
+                            HStack {
+                                Text(item.project.isEmpty ? "Untitled" : item.project).lineLimit(1).truncationMode(.middle)
+                                Text(item.source).foregroundStyle(.secondary)
+                                Spacer()
+                                Text(item.state.displayName).foregroundStyle(.secondary)
+                            }.frame(height: 25)
+                        }
+                    }
+                }.frame(height: CGFloat(min(snapshot.sessions.count, 4)) * 25)
             }
-            .padding(.leading, detailIndent)
-        }
+        }.agentPulseFont(size: 12)
     }
 
-    @ViewBuilder
-    private var usageSection: some View {
-        if hasUsageData {
-            VStack(alignment: .leading, spacing: 8) {
-                UsageBar(label: "5h", window: usage.fiveHour, accent: accent)
-                UsageBar(label: "Week", window: usage.weekly, accent: accent)
+    private func disclosure(_ title: String, _ binding: Binding<Bool>) -> some View {
+        Button {
+            binding.wrappedValue.toggle()
+            resize()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: binding.wrappedValue ? "chevron.down" : "chevron.right")
+                    .imageScale(.small).frame(width: 10)
+                Text(title)
             }
-        } else if let message = availabilityText {
-            HStack(spacing: 6) {
-                Image(systemName: unavailableIcon)
-                Text(message)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            .agentPulseFont(size: 11)
-            .foregroundStyle(.secondary)
-        } else {
-            HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("Loading usage…")
-            }
-            .agentPulseFont(size: 11)
-            .foregroundStyle(.secondary)
-        }
-    }
-
-    private var hasUsageData: Bool {
-        usage.fiveHour.usedPercentage != nil || usage.weekly.usedPercentage != nil
-    }
-
-    private var availabilityText: String? {
-        UsageWindowFormatter.availabilityMessage(availability)
-    }
-
-    private var unavailableIcon: String {
-        switch availability {
-        case .accessDenied:
-            return "lock.fill"
-        case .notInstalled:
-            return "questionmark.app"
-        default:
-            return "exclamationmark.triangle"
-        }
-    }
-
-    private var relativeTime: String {
-        guard snapshot.updatedAt != .distantPast else {
-            return "never"
-        }
-
-        return RelativeTimeFormatter.shared.localizedString(for: snapshot.updatedAt, relativeTo: now)
+        }.buttonStyle(.plain).foregroundStyle(.secondary)
     }
 }

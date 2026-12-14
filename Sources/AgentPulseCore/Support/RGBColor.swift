@@ -54,8 +54,8 @@ struct RGBColor: Equatable, Sendable {
 }
 
 extension RGBColor {
-    static let claudeDefault = RGBColor(red: 217.0 / 255.0, green: 119.0 / 255.0, blue: 87.0 / 255.0)
-    static let codexDefault = RGBColor(red: 0.0 / 255.0, green: 182.0 / 255.0, blue: 239.0 / 255.0)
+    static let claudeDefault = RGBColor(hex: "#EE754E")!
+    static let codexDefault = RGBColor(hex: "#6375FF")!
 
     static func `default`(for agent: AgentKind) -> RGBColor {
         switch agent {

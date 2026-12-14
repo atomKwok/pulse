@@ -24,6 +24,10 @@ final class FakeUsageProbe: UsageProbing, @unchecked Sendable {
         if fetchDelayNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: fetchDelayNanoseconds)
         }
+        return next(trigger)
+    }
+
+    private func next(_ trigger: RefreshTrigger) -> AgentUsageSnapshot {
         lock.lock()
         defer { lock.unlock() }
         fetchCount += 1
@@ -83,7 +87,6 @@ enum UsageStoreFixtures {
     static func makeStore(
         claude: [AgentUsageSnapshot],
         codex: [AgentUsageSnapshot],
-        defaults: UserDefaults,
         activeAgentsProvider: @escaping @MainActor () -> [AgentKind] = {
             AgentKind.allCases
         },
@@ -100,7 +103,6 @@ enum UsageStoreFixtures {
         )
         let store = UsageStore(
             probes: [.claude: claudeProbe, .codex: codexProbe],
-            userDefaults: defaults,
             activeAgentsProvider: activeAgentsProvider,
             startRefreshLoop: false
         )

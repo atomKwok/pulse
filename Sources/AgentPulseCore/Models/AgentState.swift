@@ -1,49 +1,32 @@
-import SwiftUI
+import Foundation
 
-enum AgentState: String, CaseIterable, Codable, Sendable {
-    case idle
-    case working
-    case waiting
-    case done
-    case failed
-    case stale
-    case unknown
+enum AgentState: String, Sendable {
+    case idle = "Idle"
+    case working = "Working"
+    case waiting = "Needs attention"
+    var displayName: String { rawValue }
 
-    var displayName: String {
-        switch self {
-        case .idle:
-            return "Idle"
-        case .working:
-            return "Working"
-        case .waiting:
-            return "Waiting"
-        case .done:
-            return "Done"
-        case .failed:
-            return "Failed"
-        case .stale:
-            return "Stale"
-        case .unknown:
-            return "Unknown"
-        }
+    static func aggregate(_ states: [Self]) -> Self {
+        if states.contains(.waiting) { return .waiting }
+        return states.contains(.working) ? .working : .idle
     }
+}
 
-    var color: Color {
-        switch self {
-        case .idle:
-            return .secondary
-        case .working:
-            return AgentPulseColors.workingStatus
-        case .waiting:
-            return .yellow
-        case .done:
-            return AgentPulseColors.doneStatus
-        case .failed:
-            return .red
-        case .stale:
-            return AgentPulseColors.staleStatus
-        case .unknown:
-            return .gray
-        }
-    }
+struct Session: Equatable, Identifiable, Sendable {
+    let id: String
+    let agent: AgentKind
+    let project: String
+    let cli: Bool
+    var pid: Int32?
+    var state: AgentState
+    var turn: String?
+    var interrupted = false
+    var source: String { cli ? "CLI" : "Desktop" }
+}
+
+struct AgentStatusSnapshot: Identifiable, Equatable {
+    var agent: AgentKind
+    var id: AgentKind { agent }
+    var sessions: [Session]
+    var state: AgentState { .aggregate(sessions.map(\.state)) }
 }

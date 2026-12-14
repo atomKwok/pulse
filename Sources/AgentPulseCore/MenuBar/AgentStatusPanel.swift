@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 struct AgentStatusPanel: View {
-    @ObservedObject var runtime: AgentPulseRuntime
     @ObservedObject var store: AgentStatusStore
     @ObservedObject var usageStore: UsageStore
     @ObservedObject var appearance: AppearanceSettings
     @ObservedObject var activeAgentSettings: ActiveAgentSettings
     @ObservedObject var appLauncher: AgentAppLauncher
     var openSettings: () -> Void
+    var resize: () -> Void
     var dismiss: () -> Void
 
     var body: some View {
@@ -17,24 +17,9 @@ struct AgentStatusPanel: View {
 
             Divider()
 
-            VStack(spacing: 12) {
-                ForEach(Array(activeSnapshots.enumerated()), id: \.element.id) { index, snapshot in
-                    if index > 0 {
-                        Divider()
-                    }
-                    AgentStatusRow(
-                        snapshot: snapshot,
-                        effectiveState: store.effectiveState(for: snapshot),
-                        usage: usageStore.snapshot(for: snapshot.agent),
-                        availability: usageStore.status(for: snapshot.agent).availability,
-                        accent: appearance.color(for: snapshot.agent),
-                        now: store.now,
-                        isAppUnavailable: appLauncher.unavailableAgents.contains(snapshot.agent),
-                        openApp: {
-                            openAgentApp(snapshot.agent)
-                        }
-                    )
-                }
+            ViewThatFits(in: .vertical) {
+                rows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { rows }
             }
 
             Divider()
@@ -45,20 +30,39 @@ struct AgentStatusPanel: View {
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                 }
-
                 Spacer()
-
                 Button {
                     NSApplication.shared.terminate(nil)
                 } label: {
                     Label("Quit", systemImage: "power")
                 }
                 .keyboardShortcut("q")
-            }
+            }.buttonStyle(.plain)
         }
         .padding(16)
         .frame(width: 360)
         .agentPulseFont(size: 13)
+    }
+
+    private var rows: some View {
+        VStack(spacing: 12) {
+            ForEach(Array(activeSnapshots.enumerated()), id: \.element.id) { index, snapshot in
+                if index > 0 {
+                    Divider()
+                }
+                AgentStatusRow(
+                    snapshot: snapshot,
+                    usage: usageStore.snapshot(for: snapshot.agent),
+                    availability: usageStore.status(for: snapshot.agent).availability,
+                    accent: appearance.color(for: snapshot.agent),
+                    isAppUnavailable: appLauncher.unavailableAgents.contains(snapshot.agent),
+                    resize: resize,
+                    openApp: {
+                        openAgentApp(snapshot.agent)
+                    }
+                )
+            }
+        }
     }
 
     private var activeSnapshots: [AgentStatusSnapshot] {
@@ -80,7 +84,7 @@ struct AgentStatusPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Agent Pulse")
                     .agentPulseFont(size: 16)
-                Text(UsageWindowFormatter.lastUpdatedText(usageStore.lastUpdated, now: store.now))
+                Text(UsageWindowFormatter.lastUpdatedText(usageStore.lastUpdated, now: Date()))
                     .agentPulseFont(size: 11)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -103,7 +107,7 @@ struct AgentStatusPanel: View {
                 }
                 .frame(width: 20, height: 20)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(usageStore.isRefreshing)
             .help("Refresh usage")
         }

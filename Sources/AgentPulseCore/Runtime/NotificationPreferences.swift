@@ -22,6 +22,15 @@ final class NotificationPreferences: ObservableObject {
         return true
     }
 
+    func enabled(_ event: ActivityNotice) -> Bool {
+        defaults.object(forKey: "notifications." + event.rawValue) as? Bool ?? true
+    }
+
+    func set(_ event: ActivityNotice, enabled: Bool) {
+        objectWillChange.send()
+        defaults.set(enabled, forKey: "notifications." + event.rawValue)
+    }
+
     private enum Keys {
         static let playsSounds = "notifications.playSounds"
     }

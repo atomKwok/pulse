@@ -7,27 +7,35 @@ struct CodexUsageProbe: Sendable {
     private static let responseTimeout: Duration = .seconds(15)
 
     func fetch(trigger: RefreshTrigger = .automatic) async -> AgentUsageSnapshot {
+        let limits: CodexRateLimits
+        var cached = false
         do {
-            let limits = try await fetchRateLimits()
-            return AgentUsageSnapshot(
-                agent: .codex,
-                fiveHour: UsageWindow(
-                    kind: .fiveHour,
-                    usedPercentage: limits.fiveHour?.usedPercent,
-                    resetsAt: limits.fiveHour?.resetsAt,
-                    message: limits.fiveHour == nil ? "No 5h limit returned." : nil
-                ),
-                weekly: UsageWindow(
-                    kind: .weekly,
-                    usedPercentage: limits.weekly?.usedPercent,
-                    resetsAt: limits.weekly?.resetsAt,
-                    message: limits.weekly == nil ? "No weekly limit returned." : nil
-                ),
-                detail: limits.planType.map { "Plan: \($0)" }
-            )
+            limits = try await fetchRateLimits()
         } catch {
-            return .failure(.codex, message: error.localizedDescription)
+            let message = error.localizedDescription
+            guard !message.localizedCaseInsensitiveContains("log"),
+                  !message.localizedCaseInsensitiveContains("auth"),
+                  let recent = recentLimits() else { return .failure(.codex, message: message) }
+            limits = recent
+            cached = true
         }
+        return AgentUsageSnapshot(
+            agent: .codex,
+            fiveHour: UsageWindow(
+                kind: .fiveHour,
+                usedPercentage: limits.fiveHour?.usedPercent,
+                resetsAt: limits.fiveHour?.resetsAt,
+                message: limits.fiveHour == nil && limits.weekly == nil ? "No usage limits reported" : nil
+            ),
+            weekly: UsageWindow(
+                kind: .weekly,
+                usedPercentage: limits.weekly?.usedPercent,
+                resetsAt: limits.weekly?.resetsAt,
+                message: limits.weekly == nil ? "No weekly limit returned." : nil
+            ),
+            detail: [limits.planType?.capitalized, cached ? "Recent session" : nil].compactMap { $0 }.joined(separator: " · "),
+            additional: limits.extras
+        )
     }
 
     private func fetchRateLimits() async throws -> CodexRateLimits {
@@ -40,10 +48,10 @@ struct CodexUsageProbe: Sendable {
         let stdout = Pipe()
         let processTerminator = ProcessTerminator(process: process)
 
-        // Read-only, untrusted sandbox flags keep the spawned server inert;
-        // launching from the home directory avoids workspace-trust prompts.
+        // A read-only sandbox and noninteractive approval policy keep the
+        // background probe inert; launching from home avoids trust prompts.
         process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = ["-s", "read-only", "-a", "untrusted", "app-server"]
+        process.arguments = ["-s", "read-only", "-a", "never", "app-server"]
         process.standardInput = stdin
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
@@ -82,6 +90,17 @@ struct CodexUsageProbe: Sendable {
             "params": [:],
         ], to: stdin.fileHandleForWriting)
 
+        try writeJSONLine(["jsonrpc": "2.0", "id": 3, "method": "account/read",
+                           "params": ["refreshToken": false]], to: stdin.fileHandleForWriting)
+        let accountReply = try? await readJSONRPCResponse(withID: 3, from: lines, timeout: Self.responseTimeout,
+            onTimeout: { processTerminator.terminate() })
+        let accountResult = accountReply?["result"] as? [String: Any]
+        let account = accountResult?["account"] as? [String: Any]
+        if accountResult?["account"] is NSNull {
+            throw ProcessRunnerError.invalidResponse("Not logged in")
+        }
+        guard process.isRunning else { throw ProcessRunnerError.invalidResponse("Account unavailable") }
+
         try writeJSONLine([
             "jsonrpc": "2.0",
             "id": 2,
@@ -95,18 +114,35 @@ struct CodexUsageProbe: Sendable {
             timeout: Self.responseTimeout,
             onTimeout: { processTerminator.terminate() }
         )
-        guard
-            let result = payload["result"] as? [String: Any],
-            let rateLimits = result["rateLimits"] as? [String: Any]
-        else {
-            throw ProcessRunnerError.invalidResponse("Codex rate limit response was missing result.rateLimits.")
+        guard let result = payload["result"] as? [String: Any] else {
+            throw ProcessRunnerError.invalidResponse("Account limits unavailable")
         }
+        return try decodeLimits(result, plan: account?["planType"] as? String)
+    }
 
-        return CodexRateLimits(
-            primary: parseWindow(rateLimits["primary"]),
-            secondary: parseWindow(rateLimits["secondary"]),
-            planType: rateLimits["planType"] as? String
-        )
+    func decodeLimits(_ result: [String: Any], plan: String?) throws -> CodexRateLimits {
+        let buckets = result["rateLimitsByLimitId"] as? [String: Any]
+        guard let main = (buckets?["codex"] ?? result["rateLimits"]) as? [String: Any] else {
+            throw ProcessRunnerError.invalidResponse("Account limits unavailable")
+        }
+        var limits = CodexRateLimits(primary: parseWindow(main["primary"]), secondary: parseWindow(main["secondary"]),
+                                     planType: plan ?? main["planType"] as? String)
+        if let individual = main["individualLimit"] as? [String: Any],
+           let remaining = numericValue(individual["remainingPercent"]) {
+            limits.extras.append(UsageWindow(kind: .individual, usedPercentage: min(100, max(0, 100 - remaining)),
+                resetsAt: numericValue(individual["resetsAt"]).map(Date.init(timeIntervalSince1970:)), message: nil))
+        }
+        for key in (buckets ?? [:]).keys.sorted() where key != "codex" {
+            guard let bucket = buckets?[key] as? [String: Any] else { continue }
+            for slot in ["primary", "secondary"] {
+                guard let value = parseWindow(bucket[slot]) else { continue }
+                let kind: UsageWindowKind = value.durationMinutes == 10080 ? .weekly : .fiveHour
+                let duration = value.durationMinutes.map { $0 == 10080 ? "Week" : $0 == 300 ? "5h" : "\(Int($0))m" } ?? slot
+                limits.extras.append(UsageWindow(kind: kind, usedPercentage: value.usedPercent,
+                    resetsAt: value.resetsAt, message: nil, label: key + " · " + duration))
+            }
+        }
+        return limits
     }
 
     func parseWindow(_ value: Any?) -> CodexRateLimitWindow? {
@@ -118,25 +154,21 @@ struct CodexUsageProbe: Sendable {
         }
         let resetsAt = numericValue(window["resetsAt"]).map(Date.init(timeIntervalSince1970:))
         return CodexRateLimitWindow(
-            usedPercent: usedPercent,
+            usedPercent: min(100, max(0, usedPercent)),
             resetsAt: resetsAt,
             durationMinutes: numericValue(window["windowDurationMins"])
         )
     }
 
     func numericValue(_ value: Any?) -> Double? {
-        switch value {
-        case let number as Double:
-            return number
-        case let number as Int:
-            return Double(number)
-        case let number as NSNumber:
-            return number.doubleValue
-        case let string as String:
-            return Double(string)
-        default:
-            return nil
+        let number: Double?
+        if let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() {
+            number = value.doubleValue
+        } else {
+            number = (value as? String).flatMap(Double.init)
         }
+        guard let number, number.isFinite, abs(number) < 1e12 else { return nil }
+        return number
     }
 }
 
@@ -156,6 +188,9 @@ private final class ProcessTerminator: @unchecked Sendable {
             return
         }
         process.terminate()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [process] in
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
     }
 }
 
@@ -163,6 +198,7 @@ struct CodexRateLimits {
     let primary: CodexRateLimitWindow?
     let secondary: CodexRateLimitWindow?
     let planType: String?
+    var extras: [UsageWindow] = []
 
     /// The app-server's `primary` and `secondary` labels are not fixed to a
     /// particular duration. Recent Codex versions return a weekly window as
@@ -196,8 +232,7 @@ struct CodexRateLimitWindow: Sendable, Equatable {
 
 func writeJSONLine(_ object: [String: Any], to handle: FileHandle) throws {
     let data = try JSONSerialization.data(withJSONObject: object)
-    handle.write(data)
-    handle.write(Data([0x0A]))
+    try handle.write(contentsOf: data + Data([0x0A]))
 }
 
 func readJSONRPCResponse<S: AsyncSequence & Sendable>(

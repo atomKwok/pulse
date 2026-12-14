@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Preview or remove only the registrations written by older Agent Pulse builds."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import tempfile
+import time
+
+
+def clean_settings(text, command):
+    root = json.loads(text)
+    events = root.get("hooks", {})
+    changed = False
+    for event, groups in list(events.items()):
+        if not isinstance(groups, list):
+            continue
+        retained = []
+        for group in groups:
+            hooks = group.get("hooks") if isinstance(group, dict) else None
+            if not isinstance(hooks, list):
+                retained.append(group)
+                continue
+            other = [h for h in hooks if not (isinstance(h, dict) and
+                     h.get("type") == "command" and h.get("command") == command)]
+            if len(other) == len(hooks):
+                retained.append(group)
+                continue
+            changed = True
+            if other:
+                retained.append(dict(group, hooks=other))
+        if retained:
+            events[event] = retained
+        elif groups:
+            del events[event]
+    if not changed:
+        return text
+    if not events:
+        del root["hooks"]
+    return json.dumps(root, ensure_ascii=False, indent=2) + "\n"
+
+
+def clean_config(text, command):
+    def replace(match):
+        block = match[1]
+        commands = re.findall(r'^command\s*=\s*(.*)$', block, re.M)
+        if not commands or not all(c == json.dumps(command) for c in commands):
+            return match[0]
+        for line in block.splitlines():
+            if line.strip() and not re.fullmatch(
+                    r'\[\[hooks\.\w+(?:\.hooks)?\]\]|(?:matcher|command|type|timeout|statusMessage) = .+', line):
+                return match[0]
+        return ""
+    return re.sub(r"^# BEGIN agent-pulse\n(.*?)^# END agent-pulse(?:\n|$)", replace, text, flags=re.M | re.S)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--apply", action="store_true", help="back up settings and remove matching registrations")
+    args = parser.parse_args()
+    home = Path.home()
+    tool = home / ".agent-pulse/bin/agent-pulse-hook"
+    for path, clean, agent in [(home / ".claude/settings.json", clean_settings, "claude"),
+                               (home / ".codex/config.toml", clean_config, "codex")]:
+        if not path.is_file() or path.is_symlink():
+            continue
+        original = path.read_bytes()
+        new = clean(original.decode(), f"'{tool}' {agent}").encode()
+        if original == new:
+            continue
+        if not args.apply:
+            print(f"Would remove legacy registrations in {path}")
+            continue
+        backup = path.with_name(f"{path.name}.pulse-{time.time_ns()}.bak")
+        with open(os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as saved:
+            saved.write(original)
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as pending:
+            pending.write(new)
+        try:
+            if path.read_bytes() != original:
+                raise RuntimeError(f"Settings changed during migration: {path}")
+            os.replace(pending.name, path)
+        finally:
+            Path(pending.name).unlink(missing_ok=True)
+        print(f"Updated {path}. Backup saved to {backup}")
+
+
+if __name__ == "__main__":
+    main()

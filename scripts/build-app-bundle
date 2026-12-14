@@ -25,14 +25,11 @@ swift build -c release
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
 BIN_PATH="$BIN_DIR/agent-pulse"
-NOTIFIER_BIN_PATH="$BIN_DIR/agent-pulse-notifier"
-BRIDGE_BIN_PATH="$BIN_DIR/agent-pulse-hook"
 
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
-cp "$ROOT_DIR/Sources/AgentPulseCore/Resources/working-verbs.txt" "$RESOURCES_DIR/working-verbs.txt"
-cp "$ROOT_DIR/Sources/AgentPulseCore/Resources/KeepCalm-Medium.ttf" "$RESOURCES_DIR/KeepCalm-Medium.ttf"
+cp Sources/AgentPulseCore/Resources/{BricolageGrotesque*.ttf,OFL.txt} "$RESOURCES_DIR/"
 cp "$APP_ICON_SOURCE" "$RESOURCES_DIR/agent-pulse-icon.svg"
 cp "$MENU_BAR_ICON_SOURCE" "$RESOURCES_DIR/agent-pulse-menubar.svg"
 
@@ -96,31 +93,6 @@ write_info_plist() {
 </plist>
 PLIST
 }
-
-# Per-agent notifier helpers: each wraps the shared notifier binary in its own
-# bundle so notifications it posts carry that agent's logo as the sender icon.
-# Helper names must stay in sync with AgentKind.notifierHelperName in
-# Sources/AgentPulseCore/Notifications/AgentNotificationService.swift.
-build_notifier_helper() {
-  local name="$1"
-  local bundle_id="$2"
-  local icon_source="$3"
-  local contents="$CONTENTS_DIR/Helpers/$name.app/Contents"
-
-  mkdir -p "$contents/MacOS" "$contents/Resources"
-  cp "$NOTIFIER_BIN_PATH" "$contents/MacOS/$name"
-  render_icns "$icon_source" "$contents/Resources/AgentIcon.icns"
-  write_info_plist "$contents/Info.plist" "$name" "$bundle_id" "AgentIcon"
-}
-
-build_notifier_helper "Agent Pulse Claude" "$BUNDLE_ID.claude" \
-  "$ROOT_DIR/Sources/AgentPulseCore/Resources/claude-logo.svg"
-build_notifier_helper "Agent Pulse Codex" "$BUNDLE_ID.codex" \
-  "$ROOT_DIR/Sources/AgentPulseCore/Resources/codex-logo.svg"
-
-mkdir -p "$CONTENTS_DIR/Helpers"
-cp "$BRIDGE_BIN_PATH" "$CONTENTS_DIR/Helpers/agent-pulse-hook"
-cp "$ROOT_DIR/VERSION" "$CONTENTS_DIR/Helpers/agent-pulse-hook.version"
 
 write_info_plist "$CONTENTS_DIR/Info.plist" "$APP_NAME" "$BUNDLE_ID" "$APP_ICON_NAME"
 

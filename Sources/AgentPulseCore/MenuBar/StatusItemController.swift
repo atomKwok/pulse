@@ -7,7 +7,7 @@ import SwiftUI
 final class StatusItemController: NSObject {
     private let runtime: AgentPulseRuntime
     private let statusItem: NSStatusItem
-    private var statusItemView: StatusItemContentView?
+    private var statusItemView: NSStatusBarButton? { statusItem.button }
     private var popoverPanel: AnchoredPopoverPanel?
     private var popoverHostingController: NSHostingController<AnyView>?
     private var settingsWindowController: NSWindowController?
@@ -16,7 +16,6 @@ final class StatusItemController: NSObject {
     private var hotKey: GlobalHotKey?
     private var cancellables: Set<AnyCancellable> = []
     private var globalClickMonitor: Any?
-    private var statusItemClickMonitor: Any?
     private var appResignObserver: NSObjectProtocol?
     private var popoverPresentationID: UUID?
     private var isStatusItemUpdatePending = false
@@ -33,15 +32,11 @@ final class StatusItemController: NSObject {
         configureHotKey()
         bindUpdates()
         updateStatusItem()
-        presentSetupIfNeeded()
     }
 
     deinit {
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
-        }
-        if let statusItemClickMonitor {
-            NSEvent.removeMonitor(statusItemClickMonitor)
         }
         if let appResignObserver {
             NotificationCenter.default.removeObserver(appResignObserver)
@@ -49,42 +44,10 @@ final class StatusItemController: NSObject {
     }
 
     private func configureStatusItem() {
-        // The standard button participates in the system's menu-bar tracking,
-        // which draws a selection hand-off flash when the pointer moves
-        // between menu-bar apps; the button cell's highlight mask does not
-        // govern that drawing. Use a custom status-item view so no native
-        // button exists to be highlighted.
-        let view = StatusItemContentView { [weak self] in
-            self?.togglePopover()
-        }
-        view.toolTip = "Agent Pulse"
-        statusItem.view = view
-        statusItemView = view
-
-        // AppKit routes clicks on the status window's padding — including the
-        // band between the icon and the top screen edge — to its private
-        // container view, never to a custom status-item view. The status
-        // window belongs to this process, so a local monitor sees those
-        // clicks before dispatch and can treat the whole window as the hit
-        // target. Both halves of handled clicks are consumed so AppKit's
-        // private container never sees a partial gesture. Cmd-modified clicks
-        // pass through untouched to preserve drag-to-reorder handling.
-        statusItemClickMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp]
-        ) { [weak self] event in
-            guard let self,
-                  let window = self.statusItemView?.window,
-                  event.window === window,
-                  !event.modifierFlags.contains(.command)
-            else {
-                return event
-            }
-
-            if event.type == .leftMouseDown || event.type == .rightMouseDown {
-                self.togglePopover()
-            }
-            return nil
-        }
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(togglePopover)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        statusItem.button?.setAccessibilityLabel("Agent Pulse")
     }
 
     private func configurePopover() {
@@ -100,7 +63,6 @@ final class StatusItemController: NSObject {
 
     private func makeDropdownView(dismiss: @escaping () -> Void) -> AgentStatusPanel {
         AgentStatusPanel(
-            runtime: runtime,
             store: runtime.store,
             usageStore: runtime.usageStore,
             appearance: runtime.appearance,
@@ -109,6 +71,7 @@ final class StatusItemController: NSObject {
             openSettings: { [weak self] in
                 self?.showSettingsWindow()
             },
+            resize: { [weak self] in self?.scheduleActiveAgentUpdate() },
             dismiss: dismiss
         )
     }
@@ -156,9 +119,6 @@ final class StatusItemController: NSObject {
 
     private func scheduleActiveAgentUpdate() {
         scheduleStatusItemUpdate()
-        DispatchQueue.main.async { [weak self] in
-            self?.resizeVisibleSurfaces()
-        }
     }
 
     private func resizeVisibleSurfaces() {
@@ -167,8 +127,12 @@ final class StatusItemController: NSObject {
             positionPopoverPanel(popoverPanel)
         }
         if let pinnedPanel, pinnedPanel.isVisible {
-            pinnedPanel.setContentSize(dropdownContentSize(for: pinnedHostingController))
-            positionPinnedPanel(pinnedPanel)
+            let size = dropdownContentSize(for: pinnedHostingController)
+            if pinnedPanel.frame.size != size {
+                let top = pinnedPanel.frame.maxY
+                pinnedPanel.setContentSize(size)
+                pinnedPanel.setFrameTopLeftPoint(NSPoint(x: pinnedPanel.frame.minX, y: top))
+            }
         }
     }
 
@@ -184,6 +148,7 @@ final class StatusItemController: NSObject {
             }
             self.isStatusItemUpdatePending = false
             self.updateStatusItem()
+            self.resizeVisibleSurfaces()
         }
     }
 
@@ -199,8 +164,8 @@ final class StatusItemController: NSObject {
             let usage = runtime.usageStore.snapshot(for: snapshot.agent)
             return MenuBarPillBuilder.pill(
                 agent: snapshot.agent,
-                effectiveState: runtime.store.effectiveState(for: snapshot),
-                fiveHour: usage.fiveHour.usedPercentage,
+                effectiveState: snapshot.state,
+                fiveHour: usage.fiveHour.usedPercentage ?? (usage.weekly.usedPercentage == nil ? usage.additional.first { $0.kind == .individual }?.usedPercentage : nil),
                 weekly: usage.weekly.usedPercentage
             )
         }
@@ -218,22 +183,15 @@ final class StatusItemController: NSObject {
             renderedStatusItemState = visualState
         }
 
-        let toolTip = snapshots
-            .map { snapshot in
-                let state = runtime.store.effectiveState(for: snapshot)
-                let usage = runtime.usageStore.snapshot(for: snapshot.agent)
-                let fiveHour = MenuBarPillBuilder.usageText(for: usage.fiveHour.usedPercentage)
-                let weekly = MenuBarPillBuilder.usageText(for: usage.weekly.usedPercentage)
-                return "\(snapshot.agent.displayName): \(state.displayName) · 5h \(fiveHour)% · week \(weekly)%"
-            }
-            .joined(separator: "\n")
-        if statusItemView.toolTip != toolTip {
-            statusItemView.toolTip = toolTip
-        }
+        statusItemView.setAccessibilityHelp(snapshots.map { snapshot in
+            let usage = runtime.usageStore.snapshot(for: snapshot.agent)
+            let values = usage.windows.map { $0.id + " " + (UsageWindowFormatter.percentText($0.usedPercentage) ?? "") }
+            return ([snapshot.agent.displayName, snapshot.state.displayName] + values).joined(separator: " · ")
+        }.joined(separator: ", "))
     }
 
     @discardableResult
-    private func renderPills(_ state: StatusItemVisualState, into statusItemView: StatusItemContentView) -> Bool {
+    private func renderPills(_ state: StatusItemVisualState, into statusItemView: NSStatusBarButton) -> Bool {
         let measuringFont = AgentPulseFont.nsFont(size: MenuBarPillsContent.fontSize, weight: .semibold)
         let widths = MenuBarPillLayout.sectionWidths(pills: state.pills) { text in
             (text as NSString).size(withAttributes: [.font: measuringFont]).width
@@ -242,7 +200,7 @@ final class StatusItemController: NSObject {
         let content = MenuBarPillsContent(
             pills: state.pills,
             brandColor: { agent in
-                Color(nsColor: state.brandColors[agent]?.nsColor ?? agent.brandAccentNSColor)
+                Color(nsColor: state.brandColors[agent]?.nsColor ?? RGBColor.default(for: agent).nsColor)
             },
             labelSectionWidth: widths.label,
             usageSectionWidth: widths.usage
@@ -255,14 +213,11 @@ final class StatusItemController: NSObject {
             return false
         }
         image.isTemplate = false
-        if statusItem.length != image.size.width {
-            statusItem.length = image.size.width
-        }
-        statusItemView.setImage(image, height: statusItem.statusBar?.thickness ?? NSStatusBar.system.thickness)
+        statusItemView.image = image
         return true
     }
 
-    private func togglePopover() {
+    @objc private func togglePopover() {
         if let popoverPanel, popoverPanel.isVisible {
             closePopover()
             return
@@ -275,10 +230,8 @@ final class StatusItemController: NSObject {
         popoverPresentationID = presentationID
         panel.setContentSize(dropdownContentSize(for: popoverHostingController))
         positionPopoverPanel(panel)
-        // This panel deliberately does not activate the app. The status item
-        // is a neutral custom click surface, so opening the panel never needs
-        // to manipulate NSStatusBarButton's native selected state.
         panel.makeKeyAndOrderFront(nil)
+        runtime.usageStore.setVisible(true)
         startDismissMonitoring(for: presentationID)
     }
 
@@ -318,6 +271,7 @@ final class StatusItemController: NSObject {
         }
 
         popoverPanel?.orderOut(nil)
+        runtime.usageStore.setVisible(false)
         popoverPresentationID = nil
         stopDismissMonitoring()
     }
@@ -363,7 +317,7 @@ final class StatusItemController: NSObject {
 
     private func togglePinnedPanel() {
         if let pinnedPanel, pinnedPanel.isVisible {
-            pinnedPanel.orderOut(nil)
+            closePinnedPanel()
             return
         }
 
@@ -378,16 +332,18 @@ final class StatusItemController: NSObject {
         positionPinnedPanel(panel)
         NSApplication.shared.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
+        runtime.usageStore.setVisible(true)
     }
 
     private func closePinnedPanel() {
         pinnedPanel?.orderOut(nil)
+        runtime.usageStore.setVisible(false)
     }
 
     private func makePinnedPanel() -> PinnedOverlayPanel {
         // The overlay stays above other apps (hidesOnDeactivate = false), so it
         // needs rounded corners (unlike the popover, which supplies its own
-        // chrome). Its content provides the shared opaque background.
+        // chrome). Its content provides the shared material.
         // The pinned overlay stays up when a row opens an agent app; only the
         // click-through popover dismisses itself.
         let rootView = AnyView(
@@ -444,19 +400,10 @@ final class StatusItemController: NSObject {
         panel.setFrameOrigin(NSPoint(x: x, y: max(y, visibleFrame.minY + margin)))
     }
 
-    private func showSettingsWindow(shouldRefresh: Bool = true) {
+    private func showSettingsWindow() {
         closePopover()
         closePinnedPanel()
-        runtime.setup.markWelcomeSeen()
-
-        if shouldRefresh {
-            Task { [weak runtime] in
-                await runtime?.setup.refresh()
-            }
-        }
-
         if let window = settingsWindowController?.window {
-            runtime.setup.dismissCompletionNotice()
             window.makeKeyAndOrderFront(nil)
             NSApplication.shared.activate(ignoringOtherApps: true)
             return
@@ -465,7 +412,6 @@ final class StatusItemController: NSObject {
         let hostingController = NSHostingController(
             rootView: AgentPulseSettingsView(
                 runtime: runtime,
-                workflow: runtime.setup,
                 activeAgentSettings: runtime.activeAgentSettings,
                 notificationPreferences: runtime.notificationPreferences
             )
@@ -491,86 +437,12 @@ final class StatusItemController: NSObject {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    private func presentSetupIfNeeded() {
-        Task { [weak self] in
-            guard let self, await self.runtime.setup.prepareForLaunch() else {
-                return
-            }
-            self.showSettingsWindow(shouldRefresh: false)
-        }
-    }
+
 }
 
 private struct StatusItemVisualState: Equatable {
     let pills: [MenuBarPill]
     let brandColors: [AgentKind: RGBColor]
-}
-
-/// Owns the complete status-item slot rather than overlaying the system button,
-/// so no native button exists to draw menu-bar tracking highlights. Mouse
-/// clicks are handled by the controller's local event monitor, which covers
-/// the parts of the status window AppKit never routes to a custom view; this
-/// view only renders the pills and answers accessibility.
-@MainActor
-private final class StatusItemContentView: NSView {
-    private let onClick: () -> Void
-    private var image: NSImage?
-
-    init(onClick: @escaping () -> Void) {
-        self.onClick = onClick
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override var intrinsicContentSize: NSSize {
-        guard let image else {
-            return NSSize(width: 1, height: NSStatusBar.system.thickness)
-        }
-        return NSSize(width: image.size.width, height: NSStatusBar.system.thickness)
-    }
-
-    override func isAccessibilityElement() -> Bool {
-        true
-    }
-
-    override func accessibilityRole() -> NSAccessibility.Role? {
-        .button
-    }
-
-    override func accessibilityLabel() -> String? {
-        "Agent Pulse"
-    }
-
-    func setImage(_ image: NSImage, height: CGFloat) {
-        self.image = image
-        setFrameSize(NSSize(width: image.size.width, height: height))
-        invalidateIntrinsicContentSize()
-        needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-
-        guard let image else {
-            return
-        }
-
-        let imageRect = NSRect(
-            x: 0,
-            y: floor((bounds.height - image.size.height) / 2),
-            width: image.size.width,
-            height: image.size.height
-        )
-        image.draw(in: imageRect)
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onClick()
-        return true
-    }
 }
 
 /// A borderless, draggable panel that floats above other apps and does not hide
@@ -599,7 +471,7 @@ final class PinnedOverlayPanel: NSPanel {
 }
 
 /// A custom, status-item-anchored panel that draws its own arrow so the entire
-/// surface uses the same opaque background color.
+/// surface uses the same material.
 final class AnchoredPopoverPanel: NSPanel {
     init(contentViewController: NSViewController) {
         super.init(

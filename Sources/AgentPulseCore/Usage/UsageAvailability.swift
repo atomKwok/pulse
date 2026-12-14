@@ -25,7 +25,7 @@ struct AgentUsageStatus: Equatable, Sendable {
 
 enum UsageAvailabilityClassifier {
     static func status(for snapshot: AgentUsageSnapshot) -> AgentUsageStatus {
-        if snapshot.fiveHour.usedPercentage != nil || snapshot.weekly.usedPercentage != nil {
+        if !snapshot.windows.isEmpty {
             return AgentUsageStatus(agent: snapshot.agent, availability: .available, message: nil)
         }
 

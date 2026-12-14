@@ -4,7 +4,7 @@ import Foundation
 enum UsageWindowFormatter {
     /// Whole-percent text like "42%", or nil when no usage is available.
     static func percentText(_ usedPercentage: Double?) -> String? {
-        guard let usedPercentage else {
+        guard let usedPercentage, usedPercentage.isFinite, abs(usedPercentage) < 1e12 else {
             return nil
         }
         return "\(Int(usedPercentage))%"
@@ -12,7 +12,7 @@ enum UsageWindowFormatter {
 
     /// Progress-bar fill in 0...1, clamped. Missing usage reads as empty.
     static func fraction(_ usedPercentage: Double?) -> Double {
-        guard let usedPercentage else {
+        guard let usedPercentage, usedPercentage.isFinite, abs(usedPercentage) < 1e12 else {
             return 0
         }
         return min(max(usedPercentage / 100, 0), 1)
@@ -56,6 +56,7 @@ enum UsageWindowFormatter {
         guard let lastUpdated else {
             return "Not updated yet"
         }
+        if now.timeIntervalSince(lastUpdated) < 60 { return "Updated just now" }
         let relative = RelativeTimeFormatter.shared.localizedString(for: lastUpdated, relativeTo: now)
         return "Updated \(relative)"
     }
