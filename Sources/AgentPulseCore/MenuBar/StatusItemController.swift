@@ -30,7 +30,9 @@ final class StatusItemController: NSObject {
 
         configureStatusItem()
         configurePopover()
+        #if !PANEL_PROBE
         configureHotKey()
+        #endif
         bindUpdates()
         updateStatusItem()
     }
@@ -226,6 +228,13 @@ final class StatusItemController: NSObject {
         statusItemView.image = image
         return true
     }
+
+    #if PANEL_PROBE
+    func showProbe() -> NSPanel? {
+        togglePopover()
+        return popoverPanel
+    }
+    #endif
 
     @objc private func togglePopover() {
         if let popoverPanel, popoverPanel.isVisible {

@@ -10,15 +10,23 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
     let hotkeySettings = HotkeySettings()
     let notificationPreferences = NotificationPreferences()
     let appLauncher = AgentAppLauncher()
-    let notifications: AgentNotificationService
+    private(set) lazy var notifications = AgentNotificationService(preferences: notificationPreferences)
     private var monitoring: Task<Void, Never>?
+
+    #if PANEL_PROBE
+    init(previewUsage: UsageStore) {
+        activeAgentSettings = ActiveAgentSettings()
+        usageStore = previewUsage
+        super.init()
+    }
+    #endif
 
     override init() {
         let selection = ActiveAgentSettings()
         activeAgentSettings = selection
         usageStore = UsageStore(activeAgentsProvider: { selection.activeAgents })
-        notifications = AgentNotificationService(preferences: notificationPreferences)
         super.init()
+        _ = notifications
         startMonitoring()
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(sleep), name: NSWorkspace.willSleepNotification, object: nil)
