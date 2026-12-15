@@ -1,6 +1,6 @@
 # Session monitoring and migration
 
-Agent Pulse reads activity from enabled clients on the current Mac. An idle
+Pulse reads activity from enabled clients on the current Mac. An idle
 session can remain listed after a turn ends. An agent stays busy while any
 session is working. A request for attention takes precedence over working.
 
