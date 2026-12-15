@@ -267,7 +267,9 @@ actor SessionMonitor {
                         // A resumed thread can switch logs while history still describes
                         // the interrupted turn. Catalog edits are not turn timestamps.
                         let indexedTime = sqlite3_column_double(statement, 9)
-                        if let id = event.turn, id != turn, let time = event.time, time > indexedTime {
+                        let endedCurrent = busy && event.state == .idle && event.turn == turn
+                        if let id = event.turn, let time = event.time,
+                           endedCurrent ? time >= indexedTime : (id != turn && time > indexedTime) {
                             session.turn = id
                             session.state = event.state
                             session.interrupted = event.interrupted
@@ -330,14 +332,21 @@ actor SessionMonitor {
     }
 
     private func rollouts(root: URL, now: Date) -> [Session] {
-        Self.logFolders(root: root, now: now).flatMap { folder -> [Session] in
+        // A resumed thread can have several files. Resolve it once before
+        // writer checks, notifications and the panel consume the snapshot.
+        var latest: [String: Session] = [:]
+        for folder in Self.logFolders(root: root, now: now) {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            return files.compactMap { file in
+            for file in files.sorted(by: { $0.path < $1.path }) {
                 guard file.pathExtension == "jsonl",
                       let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      now.timeIntervalSince(modified) < 86400 else { return nil }
-                return reader.session(file)
+                      now.timeIntervalSince(modified) < 86400,
+                      var session = reader.session(file) else { continue }
+                if session.lastActivity == 0 { session.lastActivity = modified.timeIntervalSince1970 }
+                if let prior = latest[session.id], prior.lastActivity >= session.lastActivity { continue }
+                latest[session.id] = session
             }
         }
+        return Array(latest.values)
     }
 }

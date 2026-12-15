@@ -10,7 +10,7 @@ enum ActivityFixtures {
         return SessionMonitor.indexed(root: folder, now: Date())
     }
 
-    private static func makeIndex(named: Bool, newChats: Bool, rollout: Bool = false) throws -> URL {
+    private static func makeIndex(named: Bool, newChats: Bool, rolloutThread: String? = nil) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func create(_ name: String, _ sql: String) {
@@ -32,10 +32,10 @@ enum ActivityFixtures {
         INSERT INTO threads VALUES('one','/tmp/one','cli',0,''), ('two','/tmp/two','vscode',0,'');
         \(metadata)
         """)
-        if rollout {
+        if let rolloutThread {
             try FileManager.default.createDirectory(at: folder.appendingPathComponent("sessions"), withIntermediateDirectories: true)
             create("state_5.sqlite", """
-            UPDATE threads SET rollout_path='\(folder.path)/sessions/current.jsonl' WHERE id='two';
+            UPDATE threads SET rollout_path='\(folder.path)/sessions/current.jsonl' WHERE id='\(rolloutThread)';
             """)
         }
         if newChats {
@@ -64,7 +64,7 @@ enum ActivityFixtures {
     }
 
     static func resumedTurn(longTurn: Bool) async throws -> (Session?, Bool, Session?, Session?) {
-        let root = try ActivityFixtures.makeIndex(named: true, newChats: false, rollout: true)
+        let root = try ActivityFixtures.makeIndex(named: true, newChats: false, rolloutThread: "two")
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("sessions/current.jsonl")
         let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
@@ -91,6 +91,33 @@ enum ActivityFixtures {
         let finished = await monitor.codex(now: now.addingTimeInterval(5))
         return (initial?.first { $0.id == "two" }, watched, resumed?.first { $0.id == "two" },
                 finished?.first { $0.id == "two" })
+    }
+
+    static func terminalEvent(_ type: String) throws -> Session? {
+        let root = try makeIndex(named: false, newChats: false, rolloutThread: "one")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("sessions/current.jsonl")
+        let date = Date().addingTimeInterval(2).ISO8601Format()
+        let line = #"{"timestamp":"\#(date)","payload":{"type":"\#(type)","turn_id":"b"}}"#
+        try Data(line.utf8).write(to: file)
+        return SessionMonitor.indexed(root: root, now: Date())?.first { $0.id == "one" }
+    }
+
+    static func duplicateLogs(newestFirst: Bool) async throws -> [Session]? {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let header = #"{"payload":{"id":"thread","cwd":"/tmp/project","source":"vscode"}}"#
+        for (index, type) in ["task_complete", "task_started"].enumerated() {
+            let date = now.addingTimeInterval(Double(index - 1)).ISO8601Format()
+            let line = #"{"timestamp":"\#(date)","payload":{"type":"\#(type)","turn_id":"\#(index)"}}"#
+            let name = newestFirst ? 1 - index : index
+            try Data((header + "\n" + line).utf8).write(to: folder.appendingPathComponent("\(name).jsonl"))
+        }
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        return await monitor.codex(now: now)
     }
 
     static func forcedScan() async throws -> Bool {

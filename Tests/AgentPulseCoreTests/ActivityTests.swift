@@ -76,6 +76,21 @@ import Testing
         #expect(!end.interrupted)
     }
 
+    @Test(arguments: ["task_complete", "turn_aborted", "turn_failed"])
+    func terminalLogEndsIndexedTurn(_ type: String) throws {
+        let row = try #require(try ActivityFixtures.terminalEvent(type))
+        #expect(row.state == .idle)
+        #expect(row.interrupted == (type != "task_complete"))
+    }
+
+    @Test(arguments: [true, false])
+    func fallbackUsesLatestTurn(newestFirst: Bool) async throws {
+        let rows = try #require(try await ActivityFixtures.duplicateLogs(newestFirst: newestFirst))
+        #expect(rows.count == 1)
+        #expect(rows.first?.state == .working)
+        #expect(rows.first?.turn == "1")
+    }
+
     @Test func truncatedLog() throws {
         #expect(try ActivityFixtures.tail("task_started")?.state == .working)
         #expect(try ActivityFixtures.tail("task_complete")?.state == .idle)

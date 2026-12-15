@@ -60,6 +60,7 @@ final class RolloutReader {
                 projectName: meta["project_name"] as? String, sessionName: meta["name"] as? String)
         }
         guard var session = cursors[url]?.header else { return nil }
+        session.lastActivity = event.time ?? 0
         session.state = event.state
         session.turn = event.turn ?? session.turn
         session.interrupted = event.interrupted
