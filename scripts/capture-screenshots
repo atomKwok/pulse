@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Save README screenshots of the menu bar panel and settings with sample data,
+# as lossless WebP. Needs cwebp (brew install webp).
+# Usage: scripts/capture-screenshots [output-directory]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+command -v cwebp >/dev/null || { echo "cwebp not found. Install it with: brew install webp" >&2; exit 1; }
+output="${1:-docs/screenshots}"
+mkdir -p "$output"
+output="$(cd "$output" && pwd)"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+swift build --target libzstd
+bin="$(swift build --show-bin-path)"
+sources=()
+while IFS= read -r -d '' path; do sources+=("$path"); done < <(find Sources/PulseCore -name '*.swift' -print0)
+# Embed the app version so Settings shows it, without a bundle identifier, so the
+# tool keeps its own defaults apart from the installed app's.
+plutil -create xml1 "$scratch/Info.plist"
+plutil -insert CFBundleShortVersionString -string "$(tr -d '[:space:]' < VERSION)" "$scratch/Info.plist"
+swiftc -swift-version 6 -target "$(uname -m)-apple-macos14" -D PANEL_PROBE -parse-as-library \
+  -I .build/checkouts/zstd/lib "$bin"/libzstd.build/*/*.o \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$scratch/Info.plist" \
+  "${sources[@]}" Tools/ReadmeScreenshots.swift -o "$scratch/ReadmeScreenshots"
+mkdir "$scratch/png"
+"$scratch/ReadmeScreenshots" "$scratch/png"
+"$scratch/ReadmeScreenshots" "$scratch/png" --dark
+for png in "$scratch"/png/*.png; do
+  name="$(basename "$png" .png)"
+  cwebp -quiet -lossless -z 9 -exact "$png" -o "$output/$name.webp"
+  echo "Wrote $output/$name.webp"
+done
