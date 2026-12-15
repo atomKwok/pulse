@@ -51,7 +51,7 @@ struct PanelProbe {
             let usage = UsageStore(probes: [.claude: SampleUsage(agent: .claude), .codex: SampleUsage(agent: .codex)],
                                    startRefreshLoop: false)
             await usage.refresh()
-            let runtime = AgentPulseRuntime(previewUsage: usage)
+            let runtime = PulseRuntime(previewUsage: usage)
             for agent in AgentKind.allCases {
                 let sessions = (0..<6).map { Session(id: String($0), agent: agent, project: "Example", cli: false, state: .idle) }
                 runtime.store.update(agent, sessions: sessions) { _, _ in }

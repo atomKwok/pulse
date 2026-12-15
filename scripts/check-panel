@@ -6,9 +6,9 @@ trap 'rm -rf "$scratch"' EXIT
 swift build --target libzstd
 bin="$(swift build --show-bin-path)"
 sources=()
-while IFS= read -r -d '' path; do sources+=("$path"); done < <(find Sources/AgentPulseCore -name '*.swift' -print0)
+while IFS= read -r -d '' path; do sources+=("$path"); done < <(find Sources/PulseCore -name '*.swift' -print0)
 swiftc -swift-version 6 -target "$(uname -m)-apple-macos14" -D PANEL_PROBE -parse-as-library \
   -I .build/checkouts/zstd/lib "$bin"/libzstd.build/*/*.o \
   "${sources[@]}" Tools/PanelProbe.swift -o "$scratch/PanelProbe"
-cp Sources/AgentPulseCore/Resources/{*.ttf,*.svg} "$scratch/"
+cp Sources/PulseCore/Resources/{*.ttf,*.svg} "$scratch/"
 "$scratch/PanelProbe" "$@"

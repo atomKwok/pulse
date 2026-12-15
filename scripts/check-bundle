@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app="${1:-dist/Agent Pulse.app}"
+app="${1:-dist/Pulse.app}"
 contents="$app/Contents"
 plist="$contents/Info.plist"
-bin="$contents/MacOS/Agent Pulse"
+bin="$contents/MacOS/Pulse"
 plutil -lint "$plist"
-test "$(plutil -extract CFBundleExecutable raw "$plist")" = "Agent Pulse"
+test "$(plutil -extract CFBundleExecutable raw "$plist")" = "Pulse"
 test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.martinbhatta.agent-pulse
 test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "$(tr -d '[:space:]' < "$(dirname "$0")/../VERSION")"
 test -x "$bin"
 test ! -e "$contents/Helpers"
-for name in AgentPulse.icns agent-pulse-icon.svg agent-pulse-menubar.svg \
+for name in Pulse.icns pulse-icon.svg pulse-menubar.svg \
     claude-logo.svg codex-logo.svg BricolageGrotesque-{Bold,Medium}.ttf OFL.txt ThirdPartyNotices.txt; do
   if [[ ! -s "$contents/Resources/$name" ]]; then
     echo "Missing resource $name" >&2

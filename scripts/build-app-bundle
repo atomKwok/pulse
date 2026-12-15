@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="Agent Pulse"
+APP_NAME="Pulse"
 BUNDLE_ID="dev.martinbhatta.agent-pulse"
 DIST_DIR="${PULSE_OUTPUT_DIR:-$ROOT_DIR/dist}"
 mkdir -p "$DIST_DIR"
@@ -19,9 +19,9 @@ APP_DIR="$STAGING/$APP_NAME.app"
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
-APP_ICON_SOURCE="$ROOT_DIR/Sources/AgentPulseCore/Resources/agent-pulse-icon.svg"
-MENU_BAR_ICON_SOURCE="$ROOT_DIR/Sources/AgentPulseCore/Resources/agent-pulse-menubar.svg"
-APP_ICON_NAME="AgentPulse"
+APP_ICON_SOURCE="$ROOT_DIR/Sources/PulseCore/Resources/pulse-icon.svg"
+MENU_BAR_ICON_SOURCE="$ROOT_DIR/Sources/PulseCore/Resources/pulse-menubar.svg"
+APP_ICON_NAME="Pulse"
 BUNDLE_VERSION="${BUILD_NUMBER:-3}"
 if [[ ! "$BUNDLE_VERSION" =~ ^[1-9][0-9]*$ ]]; then
   echo "BUILD_NUMBER must be a positive integer" >&2
@@ -60,7 +60,7 @@ build_slice() {
   swift build -c release --triple "$triple" ${flags[@]+"${flags[@]}"}
   local bin
   bin="$(swift build -c release --triple "$triple" --show-bin-path)"
-  cp "$bin/agent-pulse" "$STAGING/$arch"
+  cp "$bin/pulse" "$STAGING/$arch"
 }
 
 if [[ "${UNIVERSAL:-0}" = 1 ]]; then
@@ -71,9 +71,9 @@ else
   build_slice "$(uname -m)"
   cp "$STAGING/$(uname -m)" "$MACOS_DIR/$APP_NAME"
 fi
-cp Sources/AgentPulseCore/Resources/{BricolageGrotesque*.ttf,OFL.txt,ThirdPartyNotices.txt,*-logo.svg} "$RESOURCES_DIR/"
-cp "$APP_ICON_SOURCE" "$RESOURCES_DIR/agent-pulse-icon.svg"
-cp "$MENU_BAR_ICON_SOURCE" "$RESOURCES_DIR/agent-pulse-menubar.svg"
+cp Sources/PulseCore/Resources/{BricolageGrotesque*.ttf,OFL.txt,ThirdPartyNotices.txt,*-logo.svg} "$RESOURCES_DIR/"
+cp "$APP_ICON_SOURCE" "$RESOURCES_DIR/pulse-icon.svg"
+cp "$MENU_BAR_ICON_SOURCE" "$RESOURCES_DIR/pulse-menubar.svg"
 
 ICONSET_PARENT="$STAGING"
 
