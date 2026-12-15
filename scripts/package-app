@@ -55,8 +55,8 @@ fi
 
 digest="$(shasum -a 256 "$image" | awk '{ print $1 }')"
 echo "$digest  $name.dmg" > "$image.sha256"
-cat > "$temp/artifacts/pulse.rb" <<CASK
-cask "pulse" do
+cat > "$temp/artifacts/agent-pulse.rb" <<CASK
+cask "agent-pulse" do
   version "$version"
   sha256 "$digest"
 
@@ -69,7 +69,7 @@ cask "pulse" do
   app "Pulse.app"
 end
 CASK
-ruby -c "$temp/artifacts/pulse.rb"
+ruby -c "$temp/artifacts/agent-pulse.rb"
 (cd "$temp/artifacts" && shasum -a 256 -c "$name.dmg.sha256")
 if [[ "$mode" = --notarize ]]; then
   dest="dist/packages/$version-$BUILD_NUMBER"
