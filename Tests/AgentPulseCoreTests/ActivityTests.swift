@@ -27,11 +27,68 @@ import Testing
         #expect(paths.codex.path == "/tmp/second")
     }
 
+    @Test func newChatUsesWorkspaceRootBeforeFirstTurn() throws {
+        let rows = try #require(try ActivityFixtures.indexed(named: true, newChats: true))
+        let chat = try #require(rows.first { $0.id == "new" })
+        #expect(chat.turn == nil)
+        #expect(chat.state == .idle)
+        #expect(chat.rowLabel == "Repo · Desktop · Snowcap")
+        #expect(!rows.contains { $0.id == "old" || $0.id == "archived" })
+        #expect(ActivityNotice.changes(from: nil, to: chat).isEmpty)
+    }
+
+    @MainActor @Test func newChatsSortFirstWithinActivityGroup() {
+        let store = AgentStatusStore()
+        for agent in AgentKind.allCases {
+            let rows = [
+                Session(id: "a", agent: agent, project: "Alpha", cli: false, state: .idle, lastActivity: 15),
+                Session(id: "z", agent: agent, project: "Zeta", cli: false, state: .idle, lastActivity: 20),
+                Session(id: "b", agent: agent, project: "Busy", cli: true, state: .working, lastActivity: 10)
+            ]
+            store.update(agent, sessions: rows) { _, _ in }
+            #expect(store.snapshots[agent]?.sessions.map(\.id) == ["b", "z", "a"])
+        }
+    }
+
+    @Test func panelOpenBypassesUnchangedIndexStamp() async throws {
+        #expect(try await ActivityFixtures.forcedScan())
+    }
+
     @Test func latestTurnWins() throws {
         let rows = try #require(try ActivityFixtures.indexed())
         #expect(rows.count == 2)
         #expect(rows.first { $0.cli }?.turn == "b")
         #expect(rows.first { !$0.cli }?.interrupted == true)
+    }
+
+    @Test(arguments: [false, true])
+    func resumedTurnWithStaleHistory(longTurn: Bool) async throws {
+        let (initial, watched, resumed, finished) = try await ActivityFixtures.resumedTurn(longTurn: longTurn)
+        #expect(initial?.state == .idle)
+        #expect(watched)
+        let chat = try #require(resumed)
+        #expect(chat.state == .working)
+        #expect(chat.turn == "next")
+        #expect(chat.displayName == "Snowcap")
+        let end = try #require(finished)
+        #expect(end.state == .idle)
+        #expect(end.turn == "next")
+        #expect(!end.interrupted)
+    }
+
+    @Test(arguments: ["task_complete", "turn_aborted", "turn_failed"])
+    func terminalLogEndsIndexedTurn(_ type: String) throws {
+        let row = try #require(try ActivityFixtures.terminalEvent(type))
+        #expect(row.state == .idle)
+        #expect(row.interrupted == (type != "task_complete"))
+    }
+
+    @Test(arguments: [true, false])
+    func fallbackUsesLatestTurn(newestFirst: Bool) async throws {
+        let rows = try #require(try await ActivityFixtures.duplicateLogs(newestFirst: newestFirst))
+        #expect(rows.count == 1)
+        #expect(rows.first?.state == .working)
+        #expect(rows.first?.turn == "1")
     }
 
     @Test func truncatedLog() throws {

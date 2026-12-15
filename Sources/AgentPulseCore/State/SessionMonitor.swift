@@ -9,6 +9,7 @@ actor SessionMonitor {
     private var index: SessionIndex?
     private var discoverAfter = Date.distantPast
     private var previousStamp: [Date?] = []
+    private var logPaths: [String] = []
     private var lastScan = Date.distantPast
     private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
     private var writerChecks: [String: (turn: String?, checked: Date, owner: pid_t?)] = [:]
@@ -27,6 +28,7 @@ actor SessionMonitor {
         let entrypoint: String?
         let status: String?
         let startedAt: Double?
+        let updatedAt: Double?
         let kind: String?
         let projectName: String?
         let name: String?
@@ -39,7 +41,8 @@ actor SessionMonitor {
             default: state = .idle
             }
             return Session(id: sessionId, agent: .claude, project: URL(fileURLWithPath: cwd).lastPathComponent,
-                           cli: entrypoint != "claude-desktop", pid: pid, state: state, projectName: projectName, sessionName: name)
+                           cli: entrypoint != "claude-desktop", pid: pid, state: state, projectName: projectName, sessionName: name,
+                           lastActivity: (updatedAt ?? startedAt ?? 0) / 1000)
         }
     }
 
@@ -58,7 +61,9 @@ actor SessionMonitor {
             paths = metadataPaths.union([locations.claude.appendingPathComponent("sessions").path])
         }
         guard agents.contains(.codex) else { return paths }
+        paths.insert(locations.codex.path)
         paths.formUnion(index?.paths ?? [])
+        paths.formUnion(logPaths)
         if previousStamp.isEmpty {
             for folder in Self.logFolders(root: locations.codex, now: Date()) {
                 paths.insert(folder.path)
@@ -103,21 +108,28 @@ actor SessionMonitor {
         return sessions
     }
 
-    func codex(now: Date = Date()) -> [Session]? {
+    func codex(now: Date = Date(), force: Bool = false) -> [Session]? {
         let root = locations.codex
-        if now >= discoverAfter {
+        if index == nil || now >= discoverAfter || (force && !indexedSource) {
             let found = SessionIndex.discover(in: root)
             if found != index { previousStamp = [] }
             index = found
-            discoverAfter = now.addingTimeInterval(found == nil ? 10 : 60)
+            discoverAfter = now.addingTimeInterval(60)
         }
         if let index {
-            let stamp = index.paths.map { path in
+            func modified(_ path: String) -> Date? {
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
-            guard stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
-            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader) {
-                previousStamp = rows.isEmpty ? [] : stamp
+            let databaseStamp = index.paths.map(modified)
+            let stamp = databaseStamp + logPaths.map(modified)
+            guard force || stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
+            var logs: [String] = []
+            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader, onLog: { path in
+                if logs.count < 64 { logs.append(path) }
+            }) {
+                let currentStamp = logs == logPaths ? stamp : databaseStamp + logs.map(modified)
+                previousStamp = rows.isEmpty ? [] : currentStamp
+                logPaths = logs
                 lastScan = now
                 let result = rows.isEmpty ? rollouts(root: root, now: now) : rows
                 indexedSource = !rows.isEmpty || result.isEmpty
@@ -171,7 +183,9 @@ actor SessionMonitor {
         }
     }
 
-    static func indexed(root: URL, now: Date, index: SessionIndex? = nil, reader: RolloutReader = RolloutReader()) -> [Session]? {
+    static func indexed(root: URL, now: Date, index: SessionIndex? = nil,
+                        reader: RolloutReader = RolloutReader(),
+                        onLog: (String) -> Void = { _ in }) -> [Session]? {
         guard let index = index ?? SessionIndex.discover(in: root) else { return nil }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
@@ -199,19 +213,33 @@ actor SessionMonitor {
         }
         let name = supports("SELECT name FROM catalog.threads") ? "t.name" : "NULL"
         let hasProjects = supports("SELECT p.name FROM catalog.projects p JOIN catalog.threads t ON t.project_id=p.id")
+        // The catalog can contain a named project chat before a first turn
+        // exists. Join from threads and resolve unassigned roots by exact path.
+        let hasRoots = supports("SELECT r.path, p.name FROM catalog.project_roots r JOIN catalog.projects p ON p.id=r.project_id")
+        let explicit = hasProjects ? "NULLIF(p.name, '')" : "NULL"
+        let inferred = hasRoots ? """
+            (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(project.name) END
+             FROM catalog.project_roots root JOIN catalog.projects project ON project.id=root.project_id
+             WHERE root.path=t.cwd)
+            """ : "NULL"
+        let created = supports("SELECT created_at FROM catalog.threads") ? "t.created_at" : "0"
+        let updated = supports("SELECT updated_at FROM catalog.threads") ? "t.updated_at" : created
         let sql = """
-        SELECT t.id, t.cwd, t.source, u.status, u.turn_id, coalesce(u.completed_at,u.started_at), t.rollout_path,
-               \(hasProjects ? "p.name" : "NULL"), \(name)
-        FROM thread_turns u JOIN catalog.threads t ON t.id=u.thread_id
+        SELECT t.id, t.cwd, t.source, u.status, u.turn_id,
+               MAX(COALESCE(u.completed_at, u.started_at, 0), COALESCE(\(created), 0),
+                   COALESCE(\(updated), 0)) AS activity, t.rollout_path,
+               COALESCE(\(explicit), \(inferred)), \(name), COALESCE(u.completed_at, u.started_at, 0)
+        FROM catalog.threads t
+        LEFT JOIN thread_turns u ON t.id=u.thread_id
+          AND u.rollout_ordinal=(SELECT MAX(v.rollout_ordinal) FROM thread_turns v WHERE v.thread_id=t.id)
         \(hasProjects ? "LEFT JOIN catalog.projects p ON p.id=t.project_id" : "")
         WHERE t.archived=0 AND t.source IN ('cli','vscode','exec')
-          AND (u.started_at >= ? OR u.completed_at >= ?)
-        ORDER BY u.started_at DESC, u.rollout_ordinal DESC
+          AND activity >= ?
+        ORDER BY activity DESC, t.id DESC
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
         let cutoff = Int64(now.timeIntervalSince1970) - 86400
         sqlite3_bind_int64(statement, 1, cutoff)
-        sqlite3_bind_int64(statement, 2, cutoff)
         func text(_ index: Int32) -> String {
             sqlite3_column_text(statement, index).map { String(cString: $0) } ?? ""
         }
@@ -224,16 +252,32 @@ actor SessionMonitor {
                 guard seen.insert(text(0)).inserted else { continue }
                 let status = text(3)
                 let busy = status == "inProgress" || status == "waiting"
-                guard busy || now.timeIntervalSince1970 - Double(sqlite3_column_int64(statement, 5)) < 3600
-                        || sessions.count < 6 else { continue }
-                var session = Session(id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
-                                      cli: text(2) != "vscode", state: status == "waiting" ? .waiting : busy ? .working : .idle, turn: text(4),
-                                      interrupted: status != "completed", projectName: text(7), sessionName: text(8))
+                let turn = sqlite3_column_type(statement, 4) == SQLITE_NULL ? nil : text(4)
+                var session = Session(
+                    id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
+                    cli: text(2) != "vscode", state: status == "waiting" ? .waiting : busy ? .working : .idle,
+                    turn: turn, interrupted: turn != nil && status != "completed",
+                    projectName: text(7), sessionName: text(8), lastActivity: sqlite3_column_double(statement, 5)
+                )
                 let path = text(6)
-                if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
-                   let state = reader.latest(URL(fileURLWithPath: path)), state.state == .waiting,
-                   state.turn == nil || state.turn == session.turn {
-                    session.state = .waiting
+                let file = URL(fileURLWithPath: path).standardizedFileURL
+                if file.path.hasPrefix(root.appendingPathComponent("sessions").path + "/") {
+                    onLog(file.path)
+                    if let event = reader.latest(file) {
+                        // A resumed thread can switch logs while history still describes
+                        // the interrupted turn. Catalog edits are not turn timestamps.
+                        let indexedTime = sqlite3_column_double(statement, 9)
+                        let endedCurrent = busy && event.state == .idle && event.turn == turn
+                        if let id = event.turn, let time = event.time,
+                           endedCurrent ? time >= indexedTime : (id != turn && time > indexedTime) {
+                            session.turn = id
+                            session.state = event.state
+                            session.interrupted = event.interrupted
+                            session.lastActivity = max(session.lastActivity, time)
+                        } else if busy, event.state == .waiting, event.turn == nil || event.turn == turn {
+                            session.state = .waiting
+                        }
+                    }
                 }
                 sessions.append(session)
             default: return nil
@@ -245,22 +289,42 @@ actor SessionMonitor {
         RolloutReader().latest(file)
     }
 
-    static func lastEvent(in data: Data) -> RolloutReader.Event? {
+    static func lastEvent(in data: Data, previous: RolloutReader.Event? = nil) -> RolloutReader.Event? {
+        // Tool outputs can lack a turn ID. Keep their state while looking back
+        // for the turn that produced them, including across incremental reads.
+        var pending: AgentState?
         for line in data.split(separator: 10).reversed() {
             guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let payload = entry["payload"] as? [String: Any] else { continue }
             let turn = payload["turn_id"] as? String
-            switch payload["type"] as? String {
-            case "task_started", "turn_started": return (.working, false, turn)
-            case "task_complete", "turn_complete": return (.idle, false, turn)
-            case "turn_aborted", "turn_failed": return (.idle, true, turn)
-            case "request_user_input", "exec_approval_request", "apply_patch_approval_request": return (.waiting, false, turn)
-            case "function_call" where payload["name"] as? String == "request_user_input": return (.waiting, false, turn)
-            case "function_call_output", "custom_tool_call_output": return (.working, false, turn)
+            let state: AgentState
+            let type = payload["type"] as? String
+            switch type {
+            case "task_started", "turn_started": state = .working
+            case "item_completed" where entry["type"] as? String == "event_msg" && turn != nil:
+                // Long turns can outgrow the tail window before the first scan.
+                if previous?.turn == turn && previous?.state == .idle { return previous }
+                state = .working
+            case "task_complete", "turn_complete", "turn_aborted", "turn_failed": state = .idle
+            case "request_user_input", "exec_approval_request", "apply_patch_approval_request": state = .waiting
+            case "function_call" where payload["name"] as? String == "request_user_input": state = .waiting
+            case "function_call_output", "custom_tool_call_output": state = .working
             default: continue
             }
+            if turn == nil && state != .idle {
+                pending = pending ?? state
+                continue
+            }
+            // Older systems require the precision to match the input exactly.
+            let time = (entry["timestamp"] as? String).flatMap { stamp in
+                let date = (try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+                    ?? (try? Date(stamp, strategy: .iso8601))
+                return date?.timeIntervalSince1970
+            }
+            return (state == .idle ? state : pending ?? state, type == "turn_aborted" || type == "turn_failed", turn, time)
         }
-        return nil
+        if let pending, previous?.state != .idle { return (pending, false, previous?.turn, previous?.time) }
+        return previous
     }
 
     static func logFolders(root: URL, now: Date) -> [URL] {
@@ -271,14 +335,21 @@ actor SessionMonitor {
     }
 
     private func rollouts(root: URL, now: Date) -> [Session] {
-        Self.logFolders(root: root, now: now).flatMap { folder -> [Session] in
+        // A resumed thread can have several files. Resolve it once before
+        // writer checks, notifications and the panel consume the snapshot.
+        var latest: [String: Session] = [:]
+        for folder in Self.logFolders(root: root, now: now) {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            return files.compactMap { file in
+            for file in files.sorted(by: { $0.path < $1.path }) {
                 guard file.pathExtension == "jsonl",
                       let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      now.timeIntervalSince(modified) < 86400 else { return nil }
-                return reader.session(file)
+                      now.timeIntervalSince(modified) < 86400,
+                      var session = reader.session(file) else { continue }
+                if session.lastActivity == 0 { session.lastActivity = modified.timeIntervalSince1970 }
+                if let prior = latest[session.id], prior.lastActivity >= session.lastActivity { continue }
+                latest[session.id] = session
             }
         }
+        return Array(latest.values)
     }
 }

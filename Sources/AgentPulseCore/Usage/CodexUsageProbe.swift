@@ -4,9 +4,22 @@ import Foundation
 /// JSON-RPC to `codex app-server` over stdio, riding on the CLI's existing
 /// login — no credential handling of our own.
 struct CodexUsageProbe: Sendable {
+    private let tokens = LocalTokenReader(agent: .codex)
     private static let responseTimeout: Duration = .seconds(15)
 
-    func fetch(trigger: RefreshTrigger = .automatic) async -> AgentUsageSnapshot {
+    func fetch(trigger: RefreshTrigger,
+               reportPlan: @Sendable (AgentUsageSnapshot) async -> Void) async -> AgentUsageSnapshot {
+        let root = SessionLocations().codex
+        async let history = tokens.history(in: [root.appendingPathComponent("sessions"),
+                                                root.appendingPathComponent("archived_sessions")])
+        var snapshot = await planLimits()
+        if !snapshot.windows.isEmpty { await reportPlan(snapshot) }
+        snapshot.tokenHistory = await history
+        if snapshot.windows.isEmpty && snapshot.tokenHistory != nil { snapshot.source = .localTokens }
+        return snapshot
+    }
+
+    private func planLimits() async -> AgentUsageSnapshot {
         let limits: CodexRateLimits
         var cached = false
         do {

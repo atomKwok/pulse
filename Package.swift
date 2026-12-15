@@ -10,9 +10,13 @@ let package = Package(
     products: [
         .executable(name: "agent-pulse", targets: ["AgentPulse"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/facebook/zstd.git", exact: "1.6.0")
+    ],
     targets: [
         .target(
             name: "AgentPulseCore",
+            dependencies: [.product(name: "libzstd", package: "zstd")],
             path: "Sources/AgentPulseCore",
             exclude: ["Resources"]
         ),
@@ -23,7 +27,7 @@ let package = Package(
         ),
         .testTarget(
             name: "AgentPulseCoreTests",
-            dependencies: ["AgentPulseCore"],
+            dependencies: ["AgentPulseCore", .product(name: "libzstd", package: "zstd")],
             path: "Tests/AgentPulseCoreTests"
         ),
     ]

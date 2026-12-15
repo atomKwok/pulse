@@ -17,7 +17,18 @@ final class SessionChanges {
         timer.resume()
     }
 
-    func watch(_ paths: Set<String>) {
+    func requestScan() { signal.yield(()) }
+
+    func watch(_ requested: Set<String>) {
+        // A new installation may create the session directory or database
+        // after startup. Subscribe to the closest parent until it exists.
+        let paths = Set(requested.map { path in
+            var url = URL(fileURLWithPath: path)
+            while url.path != "/" && !FileManager.default.fileExists(atPath: url.path) {
+                url = url.deletingLastPathComponent()
+            }
+            return url.path
+        })
         for (path, source) in sources where !paths.contains(path) || source.isCancelled {
             source.cancel()
             sources[path] = nil

@@ -4,10 +4,15 @@ import SwiftUI
 @testable import AgentPulseCore
 
 enum ActivityFixtures {
-    static func indexed(named: Bool = false) throws -> [Session]? {
+    static func indexed(named: Bool = false, newChats: Bool = false) throws -> [Session]? {
+        let folder = try makeIndex(named: named, newChats: newChats)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return SessionMonitor.indexed(root: folder, now: Date())
+    }
+
+    private static func makeIndex(named: Bool, newChats: Bool, rolloutThread: String? = nil) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         func create(_ name: String, _ sql: String) {
             var db: OpaquePointer?
             defer { sqlite3_close(db) }
@@ -27,6 +32,24 @@ enum ActivityFixtures {
         INSERT INTO threads VALUES('one','/tmp/one','cli',0,''), ('two','/tmp/two','vscode',0,'');
         \(metadata)
         """)
+        if let rolloutThread {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+            create("state_5.sqlite", """
+            UPDATE threads SET rollout_path='\(folder.path)/sessions/current.jsonl' WHERE id='\(rolloutThread)';
+            """)
+        }
+        if newChats {
+            create("state_5.sqlite", """
+            ALTER TABLE threads ADD COLUMN created_at INTEGER;
+            ALTER TABLE threads ADD COLUMN updated_at INTEGER;
+            CREATE TABLE project_roots(project_id, path);
+            INSERT INTO project_roots VALUES('a','/tmp/Repo');
+            INSERT INTO threads(id,cwd,source,archived,created_at) VALUES
+                ('new','/tmp/Repo','vscode',0,unixepoch()),
+                ('archived','/tmp/Repo','vscode',1,unixepoch()),
+                ('old','/tmp/Repo','vscode',0,unixepoch()-90000);
+            """)
+        }
         create("thread_history_1.sqlite", """
         CREATE TABLE thread_turns(thread_id, turn_id, status, started_at, completed_at, rollout_ordinal);
         INSERT INTO thread_turns VALUES('one','a','completed',unixepoch(),unixepoch(),1),
@@ -37,7 +60,74 @@ enum ActivityFixtures {
         create("state_13.sqlite", "CREATE TABLE threads(id)")
         try FileManager.default.moveItem(at: folder.appendingPathComponent("thread_history_1.sqlite"),
                                          to: folder.appendingPathComponent("thread_history_10.sqlite"))
-        return SessionMonitor.indexed(root: folder, now: Date())
+        return folder
+    }
+
+    static func resumedTurn(longTurn: Bool) async throws -> (Session?, Bool, Session?, Session?) {
+        let root = try ActivityFixtures.makeIndex(named: true, newChats: false, rolloutThread: "two")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("sessions/current.jsonl")
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        let now = Date()
+        func event(_ type: String, turn: String, seconds: Double) -> Data {
+            let date = now.addingTimeInterval(seconds).ISO8601Format(.init(includingFractionalSeconds: true))
+            let line = #"{"timestamp":"\#(date)","type":"event_msg","payload":{"type":"\#(type)","turn_id":"\#(turn)"}}"#
+            return Data((line + "\n").utf8)
+        }
+        try event("task_started", turn: "old", seconds: -60).write(to: file)
+        let initial = await monitor.codex(now: now)
+        let watched = await monitor.watchedPaths(for: [.codex]).contains(file.path)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: event("task_started", turn: "next", seconds: 2))
+        if longTurn {
+            try handle.write(contentsOf: Data(repeating: 10, count: 140_000))
+            try handle.write(contentsOf: event("item_completed", turn: "next", seconds: 3))
+        }
+        try handle.write(contentsOf: Data((#"{"payload":{"type":"custom_tool_call_output"}}"# + "\n").utf8))
+        let resumed = await monitor.codex(now: now.addingTimeInterval(3))
+        try handle.write(contentsOf: event("task_complete", turn: "next", seconds: 4))
+        let finished = await monitor.codex(now: now.addingTimeInterval(5))
+        return (initial?.first { $0.id == "two" }, watched, resumed?.first { $0.id == "two" },
+                finished?.first { $0.id == "two" })
+    }
+
+    static func terminalEvent(_ type: String) throws -> Session? {
+        let root = try makeIndex(named: false, newChats: false, rolloutThread: "one")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("sessions/current.jsonl")
+        let date = Date().addingTimeInterval(2).ISO8601Format()
+        let line = #"{"timestamp":"\#(date)","payload":{"type":"\#(type)","turn_id":"b"}}"#
+        try Data(line.utf8).write(to: file)
+        return SessionMonitor.indexed(root: root, now: Date())?.first { $0.id == "one" }
+    }
+
+    static func duplicateLogs(newestFirst: Bool) async throws -> [Session]? {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let header = #"{"payload":{"id":"thread","cwd":"/tmp/project","source":"vscode"}}"#
+        for (index, type) in ["task_complete", "task_started"].enumerated() {
+            let date = now.addingTimeInterval(Double(index - 1)).ISO8601Format()
+            let line = #"{"timestamp":"\#(date)","payload":{"type":"\#(type)","turn_id":"\#(index)"}}"#
+            let name = newestFirst ? 1 - index : index
+            try Data((header + "\n" + line).utf8).write(to: folder.appendingPathComponent("\(name).jsonl"))
+        }
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        return await monitor.codex(now: now)
+    }
+
+    static func forcedScan() async throws -> Bool {
+        let folder = try makeIndex(named: true, newChats: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": folder.path]))
+        let first = await monitor.codex()
+        let skipped = await monitor.codex()
+        let reopened = await monitor.codex(force: true)
+        return first?.count == 3 && skipped == nil && reopened == first
     }
 
     static func claude(_ status: String) throws -> Session {
@@ -51,7 +141,7 @@ enum ActivityFixtures {
         ]], org: "example", plan: "Pro")
     }
 
-    static func tail(_ type: String) throws -> (state: AgentState, interrupted: Bool, turn: String?)? {
+    static func tail(_ type: String) throws -> RolloutReader.Event? {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         let line = #"{"type":"event_msg","payload":{"type":"\#(type)","turn_id":"a"}}"#
@@ -69,7 +159,9 @@ enum ActivityFixtures {
         print("Reported windows: " + usage.windows.map(\.id).joined(separator: ", ") + ". Plan present: " + String(usage.detail?.isEmpty == false))
         if ProcessInfo.processInfo.environment["PULSE_CHECK_USAGE"] == "1" {
             let other = await ClaudeAccountUsage().fetch(trigger: .automatic)
-            print("Other windows: " + other.windows.map(\.id).joined(separator: ", ") + ". Plan present: " + String(other.detail?.isEmpty == false))
+            print("Plan windows returned: \(other.windows.count)")
+            print("Local totals present for both providers: " + String(usage.tokenHistory != nil && other.tokenHistory != nil))
+            print("Signed-out hint visible: " + String(other.fiveHour.message?.hasPrefix("Sign in to") == true))
         }
         return codex?.contains { $0.state == .working } == true
     }
@@ -87,19 +179,33 @@ extension ActivityFixtures {
         claude.additional = [UsageWindow(kind: .opus, usedPercentage: 45, resetsAt: nil, message: nil)]
         var codex = UsageStoreFixtures.usage(.codex, fiveHour: 0, weekly: 68, detail: "Pro")
         codex.fiveHour.usedPercentage = nil
+        var first = TokenHistory(), second = TokenHistory()
+        for age in 0..<TokenHistory.days where age % 5 != 2 {
+            let scale = (age * 13 % 17 + 1) * (age < 6 ? 7 : 1)
+            let project = ["Snowcap", "Repo", "repo-market"][age % 3]
+            let a = LocalTokenUsage(input: 600_000, output: 45_000, cacheRead: scale * 350_000)
+            first.include(a.priced(model: "claude-opus-5-5"), daysAgo: age, model: "claude-opus-5-5", project: project)
+            let b = LocalTokenUsage(input: 240_000, output: 15_000, cacheRead: scale * 850_000)
+            let model = age % 3 == 0 ? "gpt-6.2-sol" : "gpt-6.3-astra"
+            second.include(b.priced(model: model), daysAgo: age, model: model, project: project)
+        }
+        claude.tokenHistory = first
+        codex.tokenHistory = second
         let (usage, _, _) = UsageStoreFixtures.makeStore(claude: [claude], codex: [codex])
         await usage.refresh()
         let panel = AgentStatusPanel(store: store, usageStore: usage,
             appearance: AppearanceSettings(defaults: defaults), activeAgentSettings: ActiveAgentSettings(defaults: defaults),
             appLauncher: AgentAppLauncher(), openSettings: {}, resize: {}, dismiss: {})
-        let renderer = ImageRenderer(content: panel.background(Color.white).environment(\.colorScheme, .light))
+        let dark = ProcessInfo.processInfo.environment["PULSE_DARK"] != nil
+        let renderer = ImageRenderer(content: panel.background(dark ? Color(white: 0.115) : Color.white)
+            .environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = 2
         guard let image = renderer.cgImage else { return false }
         if let file = ProcessInfo.processInfo.environment["PULSE_PREVIEW"] {
             let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
             try png?.write(to: URL(fileURLWithPath: file))
         }
-        return image.width == 720 && image.height < 1300 && image.height > 440
+        return image.width == Int(AgentStatusPanel.width * 2) && image.height < 1900 && image.height > 1000
     }
 }
 

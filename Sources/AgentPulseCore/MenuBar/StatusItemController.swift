@@ -239,6 +239,8 @@ final class StatusItemController: NSObject {
     #if PANEL_PROBE
     func showProbe() -> NSPanel? {
         togglePopover()
+        // Outside clicks during the synthetic layout check should not dismiss its panel.
+        stopDismissMonitoring()
         return popoverPanel
     }
     #endif
@@ -256,7 +258,7 @@ final class StatusItemController: NSObject {
         popoverPresentationID = presentationID
         positionPopoverPanel(panel, size: dropdownContentSize(for: popoverHostingController))
         panel.makeKeyAndOrderFront(nil)
-        runtime.usageStore.setVisible(true)
+        runtime.panelDidOpen()
         startDismissMonitoring(for: presentationID)
     }
 
@@ -280,7 +282,7 @@ final class StatusItemController: NSObject {
     /// sizing disabled, the hosting view's `fittingSize` has no constraints to
     /// answer from and undersizes.
     private func dropdownContentSize(for hostingController: NSHostingController<AnyView>?, screen: NSScreen? = nil) -> NSSize {
-        let width: CGFloat = 360
+        let width = AgentStatusPanel.width
         guard let hostingController else {
             return NSSize(width: width, height: 400)
         }
@@ -358,7 +360,7 @@ final class StatusItemController: NSObject {
         positionPinnedPanel(panel)
         NSApplication.shared.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        runtime.usageStore.setVisible(true)
+        runtime.panelDidOpen()
     }
 
     private func closePinnedPanel() {
@@ -484,7 +486,7 @@ private struct StatusItemVisualState: Equatable {
 final class PinnedOverlayPanel: NSPanel {
     init(contentViewController: NSViewController) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: AgentStatusPanel.width, height: 360),
             styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -509,7 +511,7 @@ final class PinnedOverlayPanel: NSPanel {
 final class AnchoredPopoverPanel: NSPanel {
     init(contentViewController: NSViewController) {
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 360),
+            contentRect: NSRect(x: 0, y: 0, width: AgentStatusPanel.width, height: 360),
             styleMask: [.borderless, .fullSizeContentView, .nonactivatingPanel],
             backing: .buffered,
             defer: false

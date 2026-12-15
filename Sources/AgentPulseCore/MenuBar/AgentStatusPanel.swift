@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct AgentStatusPanel: View {
+    static let width: CGFloat = 460
     @ObservedObject var store: AgentStatusStore
     @ObservedObject var usageStore: UsageStore
     @ObservedObject var appearance: AppearanceSettings
@@ -13,20 +14,21 @@ struct AgentStatusPanel: View {
 
     // Keep disclosures stable when ViewThatFits switches to its scrolling layout.
     @State private var sessionsOpen: [AgentKind: Bool] = [:]
+    @State private var usageOpen = false
     @State private var limitsOpen: [AgentKind: Bool] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
 
-            Divider()
+            SectionDivider()
 
             ViewThatFits(in: .vertical) {
                 rows.fixedSize(horizontal: false, vertical: true)
-                ScrollView { rows }
+                ScrollView { rows }.scrollIndicators(.hidden)
             }
 
-            Divider()
+            SectionDivider()
 
             HStack {
                 Button {
@@ -43,9 +45,11 @@ struct AgentStatusPanel: View {
                 .keyboardShortcut("q")
             }.buttonStyle(.plain)
         }
-        .padding(16)
-        .frame(width: 360)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
+        .frame(width: Self.width)
         .onChange(of: sessionsOpen) { _, _ in resize() }
+        .onChange(of: usageOpen) { _, _ in resize() }
         .onChange(of: limitsOpen) { _, _ in resize() }
         .agentPulseFont(size: 13)
     }
@@ -55,10 +59,10 @@ struct AgentStatusPanel: View {
     }
 
     private var rows: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 18) {
             ForEach(Array(activeSnapshots.enumerated()), id: \.element.id) { index, snapshot in
                 if index > 0 {
-                    Divider()
+                    SectionDivider()
                 }
                 AgentStatusRow(
                     snapshot: snapshot,
@@ -73,6 +77,9 @@ struct AgentStatusPanel: View {
                     limits: disclosure($limitsOpen, for: snapshot.agent)
                 )
             }
+            SectionDivider()
+            TokenSection(agents: activeAgentSettings.activeAgents,
+                         snapshots: usageStore.snapshots, appearance: appearance, expanded: $usageOpen, resize: resize)
         }
     }
 
@@ -138,5 +145,17 @@ private struct AgentPulseHeaderLogo: View {
                 .symbolRenderingMode(.hierarchical)
                 .frame(width: 32, height: 32)
         }
+    }
+}
+
+/// Section separator for the dropdown: heavier and brighter than the system
+/// hairline so the agent, usage and footer groups read as distinct blocks.
+struct SectionDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(.primary.opacity(0.16))
+            .frame(height: 1.5)
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
     }
 }

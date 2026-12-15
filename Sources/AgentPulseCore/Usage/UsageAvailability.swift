@@ -6,6 +6,7 @@ enum UsageAvailability: Equatable, Sendable {
     case loading
     case available
     case missingAuth
+    case limitsUnavailable
     case accessDenied
     case sessionExpired
     case notInstalled
@@ -52,6 +53,12 @@ enum UsageAvailabilityClassifier {
         if normalized.contains("credentials not found")
             || normalized.contains("credentials could not be read") {
             return AgentUsageStatus(agent: agent, availability: .missingAuth, message: message)
+        }
+        if normalized == "plan limits unavailable" {
+            return AgentUsageStatus(agent: agent, availability: .limitsUnavailable, message: message)
+        }
+        if normalized.hasPrefix("sign in to ") {
+            return AgentUsageStatus(agent: agent, availability: .notLoggedIn, message: message)
         }
         if normalized.contains("keychain access denied") {
             return AgentUsageStatus(agent: agent, availability: .accessDenied, message: message)

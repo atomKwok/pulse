@@ -73,6 +73,7 @@ enum UsageSnapshotMerger {
             return true
         }
 
+        if current.agent == .claude, message == "plan limits unavailable" { return true }
         guard current.agent == .claude, preservedFailureCount == 0 else {
             return false
         }
@@ -86,6 +87,7 @@ enum UsageSnapshotMerger {
     ) -> AgentUsageSnapshot {
         var snapshot = previous
         snapshot.source = .cached
+        snapshot.tokenHistory = current.tokenHistory
         let message = current.fiveHour.message ?? current.weekly.message ?? "refresh failed"
         snapshot.detail = cachedDetail(previous.detail, message: message)
         return snapshot
