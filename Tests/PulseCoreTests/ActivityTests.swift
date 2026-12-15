@@ -91,6 +91,11 @@ import Testing
         #expect(rows.first?.turn == "1")
     }
 
+    @Test func fallbackRecoversLatestThreadName() async throws {
+        let labels = try await ActivityFixtures.fallbackLabels()
+        #expect(labels == ["Repo · Desktop", "Repo · Desktop · Build dashboard"])
+    }
+
     @Test func truncatedLog() throws {
         #expect(try ActivityFixtures.tail("task_started")?.state == .working)
         #expect(try ActivityFixtures.tail("task_complete")?.state == .idle)
@@ -192,5 +197,38 @@ import Testing
 @Suite struct DisplayTests {
     @Test func pinnedPanelFollowsItsOwnScreen() {
         #expect(ActivityFixtures.displayChecks())
+    }
+}
+
+@Suite struct ActivityReliabilityTests {
+    @Test func newLogsDoNotWaitForIndexOrReviveArchivedThreads() async throws {
+        let rows = try await ActivityFixtures.unindexedTurn()
+        #expect(rows.first { $0.id == "unindexed" }?.state == .working)
+        #expect(rows.filter { $0.id == "two" }.count == 1)
+        #expect(rows.first { $0.id == "two" }?.state == .idle)
+        #expect(!rows.contains { $0.id == "archived" })
+    }
+
+    @Test func catalogNamesSurviveLockedHistory() async throws {
+        let (label, state, restored) = try await ActivityFixtures.lockedHistory()
+        #expect(label == "Snowcap")
+        #expect(state == .working)
+        #expect(restored)
+    }
+
+    @MainActor @Test func unreadableSourcesDoNotImplyIdleOrReplayAlerts() throws {
+        let store = AgentStatusStore()
+        let working = try ActivityFixtures.claude("working")
+        #expect(store.snapshots[.claude]?.state == .unknown)
+        store.update(.claude, sessions: [working]) { _, _ in Issue.record("Startup alert") }
+        store.update(.claude, sessions: [], available: false) { _, _ in Issue.record("Outage alert") }
+        #expect(store.snapshots[.claude]?.state == .unknown)
+        store.update(.claude, sessions: [working]) { _, _ in Issue.record("Replayed work") }
+        #expect(store.snapshots[.claude]?.state == .working)
+        store.update(.claude, sessions: []) { _, _ in }
+        #expect(store.snapshots[.claude]?.state == .idle)
+        #expect(try ActivityFixtures.claude("future-status").state == .unknown)
+        #expect(AgentState.aggregate([.idle, .unknown]) == .unknown)
+        #expect(AgentState.aggregate([.unknown, .working]) == .working)
     }
 }

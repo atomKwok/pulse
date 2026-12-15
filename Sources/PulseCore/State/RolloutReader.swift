@@ -54,6 +54,7 @@ final class RolloutReader {
             guard let data = try? handle.read(upToCount: 262144), let first = data.split(separator: 10).first,
                   let header = try? JSONSerialization.jsonObject(with: first) as? [String: Any],
                   let meta = header["payload"] as? [String: Any], let source = meta["source"] as? String,
+                  ["cli", "exec", "vscode"].contains(source),
                   let id = meta["id"] as? String, let cwd = meta["cwd"] as? String else { return nil }
             cursors[url]?.header = Session(id: id, agent: .codex, project: URL(fileURLWithPath: cwd).lastPathComponent,
                 cli: source == "cli" || source == "exec", state: .idle,

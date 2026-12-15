@@ -28,14 +28,23 @@ enum SafeDiagnostics {
         }
     }
 
-    static func summary(_ snapshot: AgentUsageSnapshot, activity: ActivitySource?, success: Date?) -> String {
-        let age = success?.formatted(date: .abbreviated, time: .shortened) ?? "Never"
+    static func summary(_ snapshot: AgentUsageSnapshot, activity: ActivitySource?, success: Date?,
+                        historySuccess: Date? = nil) -> String {
+        func timestamp(_ date: Date?) -> String {
+            date?.formatted(date: .abbreviated, time: .shortened) ?? "Never"
+        }
         let state = status(UsageAvailabilityClassifier.status(for: snapshot).availability)
-        return [
-            snapshot.agent.displayName,
+        let source = snapshot.source == .none ? "" : " · " + snapshot.source.rawValue
+        let tokens = snapshot.scanningHistory ? "Scanning" :
+            snapshot.tokenHistory.map { $0.incomplete ? "Partial" : "Local token logs" } ?? "No readings"
+        var lines = [
+            snapshot.agent.displayName + " · CLI " + (snapshot.clientVersion?.value ?? "version unavailable"),
             "Activity — " + (activity?.rawValue ?? "Checking"),
-            "Usage — " + state + (snapshot.source == .none ? "" : " · " + snapshot.source.rawValue),
-            "Last successful check — " + age
-        ].joined(separator: "\n")
+            "Plan — " + state + source,
+            "Last plan reading — " + timestamp(success),
+            "Tokens — " + tokens + " · Last complete scan — " + timestamp(historySuccess)
+        ]
+        if let issue = snapshot.issue { lines.append("Client — " + issue.rawValue) }
+        return lines.joined(separator: "\n")
     }
 }

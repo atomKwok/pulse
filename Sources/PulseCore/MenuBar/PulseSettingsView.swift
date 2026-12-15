@@ -59,15 +59,18 @@ struct PulseSettingsView: View {
                     BrandColorSettings(appearance: runtime.appearance)
                     Divider()
                     Text("Activity").pulseFont(size: 15)
-                    ForEach([AgentState.idle, .working, .waiting], id: \.rawValue) { state in
+                    ForEach([AgentState.idle, .working, .waiting, .unknown], id: \.rawValue) { state in
                         HStack {
                             Circle().fill(PulseColors.pillStatusFill(for: state, brand: .primary)).frame(width: 12, height: 12)
                             Text(state.displayName)
                         }
                     }
                 case "Diagnostics":
-                    DiagnosticsView(health: runtime.health, usage: runtime.usageStore,
-                                    agents: activeAgentSettings.activeAgents, permission: permission)
+                    ScrollView {
+                        DiagnosticsView(health: runtime.health, usage: runtime.usageStore,
+                                        agents: activeAgentSettings.activeAgents, permission: permission,
+                                        refreshAll: runtime.refreshAll)
+                    }
                 case "About":
                     Text("Pulse " + PulseVersion.current).pulseFont(size: 18)
                     Text("Menu bar session activity and account usage for macOS.")

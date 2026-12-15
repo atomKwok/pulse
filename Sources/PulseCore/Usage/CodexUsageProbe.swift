@@ -3,46 +3,49 @@ import Foundation
 /// Fetches Codex's current 5-hour and weekly rate-limit windows by speaking
 /// JSON-RPC to `codex app-server` over stdio, riding on the CLI's existing
 /// login — no credential handling of our own.
-struct CodexUsageProbe: Sendable {
+struct CodexUsageProbe: UsageProbing, HistoryProviding {
     private let tokens = LocalTokenReader(agent: .codex)
     private static let responseTimeout: Duration = .seconds(15)
 
-    func fetch(trigger: RefreshTrigger,
-               reportPlan: @Sendable (AgentUsageSnapshot) async -> Void) async -> AgentUsageSnapshot {
+    func fetchHistory() async -> TokenHistory? {
         let root = SessionLocations().codex
-        async let history = tokens.history(in: [root.appendingPathComponent("sessions"),
-                                                root.appendingPathComponent("archived_sessions")])
-        var snapshot = await planLimits()
-        if !snapshot.windows.isEmpty { await reportPlan(snapshot) }
-        snapshot.tokenHistory = await history
-        if snapshot.windows.isEmpty && snapshot.tokenHistory != nil { snapshot.source = .localTokens }
-        return snapshot
+        return await tokens.history(in: [root.appendingPathComponent("sessions"),
+                                         root.appendingPathComponent("archived_sessions")])
     }
 
-    private func planLimits() async -> AgentUsageSnapshot {
+    func fetch(trigger: RefreshTrigger = .automatic) async -> AgentUsageSnapshot {
+        var version: ClientVersion?
+        var measuredAt: Date?
+        var issue: PlanIssue?
         let limits: CodexRateLimits
-        var cached = false
         do {
-            limits = try await fetchRateLimits()
+            limits = try await fetchRateLimits(version: &version)
         } catch {
             let message: String
             switch error {
-            case ProcessRunnerError.executableNotFound: message = "Client is not installed or not on PATH."
-            case ProcessRunnerError.timedOut: message = "Account check timed out."
+            case ProcessRunnerError.executableNotFound: issue = .missing; message = "Client is not installed or not on PATH."
+            case ProcessRunnerError.timedOut: issue = .timedOut; message = "Account check timed out."
             default:
                 let lower = error.localizedDescription.lowercased()
                 if lower.contains("auth") || lower.contains("log in") || lower.contains("logged") {
+                    issue = .signedOut
                     message = "Not logged in"
                 } else if lower.contains("429") || lower.contains("rate limit") {
+                    issue = .limited
                     message = "Rate limit reached"
-                } else { message = "Account usage unavailable" }
+                } else { issue = .failed; message = "Account usage unavailable" }
             }
-            guard !message.localizedCaseInsensitiveContains("log"),
-                  !message.localizedCaseInsensitiveContains("auth"),
-                  let recent = recentLimits() else { return .failure(.codex, message: message) }
-            limits = recent
-            cached = true
+            guard issue != .signedOut, let recent = recentLimits() else {
+                var failed = AgentUsageSnapshot.failure(.codex, message: message)
+                failed.clientVersion = version
+                failed.issue = issue
+                return failed
+            }
+            limits = recent.limits
+            measuredAt = recent.date
         }
+        let cached = measuredAt != nil
+        if limits.fiveHour == nil && limits.weekly == nil && limits.extras.isEmpty { issue = .noLimits }
         return AgentUsageSnapshot(
             agent: .codex,
             fiveHour: UsageWindow(
@@ -58,11 +61,12 @@ struct CodexUsageProbe: Sendable {
                 message: limits.weekly == nil ? "No weekly limit returned." : nil
             ),
             detail: [limits.planType?.capitalized, cached ? "Recent session" : nil].compactMap { $0 }.joined(separator: " · "),
-            additional: limits.extras, source: cached ? .session : .client
+            additional: limits.extras, source: cached ? .session : .client,
+            clientVersion: version, issue: issue, measuredAt: measuredAt
         )
     }
 
-    private func fetchRateLimits() async throws -> CodexRateLimits {
+    private func fetchRateLimits(version: inout ClientVersion?) async throws -> CodexRateLimits {
         guard let executable = ProcessRunner.which("codex") else {
             throw ProcessRunnerError.executableNotFound("codex")
         }
@@ -101,13 +105,15 @@ struct CodexUsageProbe: Sendable {
             ],
         ], to: stdin.fileHandleForWriting)
 
-        _ = try await readJSONRPCResponse(
+        let handshake = try await readJSONRPCResponse(
             withID: 1,
             from: lines,
             timeout: Self.responseTimeout,
             onTimeout: { processTerminator.terminate() }
         )
 
+        let server = handshake["result"] as? [String: Any]
+        version = ClientVersion(server?["userAgent"] as? String)
         try writeJSONLine([
             "jsonrpc": "2.0",
             "method": "initialized",

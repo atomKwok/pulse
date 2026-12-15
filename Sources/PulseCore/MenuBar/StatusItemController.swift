@@ -86,7 +86,7 @@ final class StatusItemController: NSObject {
                 if let panel = self?.pinnedPanel, panel.isVisible { panel.disableScreenUpdatesUntilFlush() }
                 self?.resizeVisibleSurfaces()
             },
-            dismiss: dismiss
+            dismiss: dismiss, refreshAll: { [weak self] in self?.runtime.refreshAll() }
         )
     }
 

@@ -50,9 +50,44 @@ import Testing
         #expect(UsageAvailabilityClassifier.status(for: snapshot).availability == .notLoggedIn)
     }
 
+    @Test func retryOnlyForUnsupportedUsageRequests() {
+        let error = #"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"Unsupported control request subtype: get_usage"}}"#
+        #expect(ClaudeAccountUsage.unsupportedUsage(error))
+        #expect(!ClaudeAccountUsage.unsupportedUsage(#"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"Authentication failed"}}"#))
+        let signedOut = #"{"type":"control_response","response":{"request_id":"init","response":{"account":{"tokenSource":"none"}}}}"#
+        #expect(ClaudeAccountUsage.clientReading(signedOut + "\n" + error, plan: nil)?.windows.isEmpty == true)
+    }
+
     @Test func missingOrUnsupportedClientReturnsNoQuotas() {
         #expect(ClaudeAccountUsage.clientReading("", plan: nil) == nil)
         let response = #"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"unsupported"}}"#
         #expect(ClaudeAccountUsage.clientReading(response, plan: nil) == nil)
+    }
+}
+
+@Suite struct ClientDiscoveryTests {
+    @Test func unsupportedClientFallsThroughOnce() async throws {
+        let (count, snapshot) = try await ClaudeUsageFixtures.competingClients(signedOut: false)
+        #expect(count == 2)
+        #expect(snapshot.weekly.usedPercentage == 12)
+        #expect(snapshot.clientVersion?.value == "2.4.6")
+        #expect(snapshot.issue == nil)
+    }
+
+    @Test func signOutStopsClientDiscovery() async throws {
+        let (_, snapshot) = try await ClaudeUsageFixtures.competingClients(signedOut: true)
+        #expect(snapshot.windows.isEmpty)
+        #expect(snapshot.issue == .signedOut)
+    }
+
+    @Test func diagnosticsOnlyExposeVersionAndKnownFailure() {
+        var snapshot = AgentUsageSnapshot.failure(.codex, message: "sensitive account data")
+        snapshot.issue = .timedOut
+        snapshot.clientVersion = ClientVersion("client/1.2.3 (private path)")
+        let report = SafeDiagnostics.summary(snapshot, activity: .logs, success: nil)
+        #expect(report.contains("1.2.3"))
+        #expect(report.contains("timed out"))
+        #expect(!report.contains("private"))
+        #expect(!report.contains("sensitive"))
     }
 }

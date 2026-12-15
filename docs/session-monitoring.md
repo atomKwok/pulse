@@ -4,6 +4,10 @@ Pulse reads activity from enabled clients on the current Mac. An idle
 session can remain listed after a turn ends. An agent stays busy while any
 session is working. A request for attention takes precedence over working.
 
+**Unknown** means a source is unreadable or its status is unrecognized.
+A readable source with no active work shows **Idle**. When visibility returns,
+Pulse resumes monitoring without replaying alerts for existing work.
+
 ## Local sources
 
 - The first integration watches JSON metadata under `~/.claude/sessions`.
@@ -11,8 +15,10 @@ session is working. A request for attention takes precedence over working.
   distinguish desktop and terminal sessions when the record supplies an origin.
 - The second integration discovers compatible numbered history and state
   databases in `~/.codex` and opens them read-only. It uses recent session
-  logs when the index is unavailable or empty. It checks writer ownership for
-  active sessions where the client creates writer files.
+  logs for new or resumed work and during index outages. Project names come
+  from the catalog even when turn history is locked. Missing labels can also
+  come from the most recent 4 MiB of the thread name index. Pulse checks
+  writer ownership for active sessions where the client creates writer files.
 
 The app honors absolute `CLAUDE_CONFIG_DIR` and `CODEX_HOME` paths supplied
 to its process. Finder and login launches may have a different environment

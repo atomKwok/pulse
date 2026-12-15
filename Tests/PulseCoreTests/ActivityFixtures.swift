@@ -120,6 +120,30 @@ enum ActivityFixtures {
         return await monitor.codex(now: now)
     }
 
+    static func fallbackLabels() async throws -> [String?] {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = """
+        {"payload":{"id":"one","cwd":"/tmp/Repo","source":"vscode"}}
+        {"payload":{"type":"task_started","turn_id":"a"}}
+        """
+        try Data(log.utf8).write(to: folder.appendingPathComponent("log.jsonl"))
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        let first = await monitor.codex(now: now)
+        let names = """
+        {"id":"one","thread_name":"Old"}
+        {"id":"two","thread_name":"Other"}
+        {"id":"one","thread_name":"Build dashboard"}
+        {"id":
+        """
+        try Data(names.utf8).write(to: root.appendingPathComponent("session_index.jsonl"))
+        let second = await monitor.codex(now: now)
+        return [first?.first?.rowLabel, second?.first?.rowLabel]
+    }
+
     static func forcedScan() async throws -> Bool {
         let folder = try makeIndex(named: true, newChats: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -160,7 +184,12 @@ enum ActivityFixtures {
         if ProcessInfo.processInfo.environment["PULSE_CHECK_USAGE"] == "1" {
             let other = await ClaudeAccountUsage().fetch(trigger: .automatic)
             print("Plan windows returned: \(other.windows.count)")
-            print("Local totals present for both providers: " + String(usage.tokenHistory != nil && other.tokenHistory != nil))
+            for snapshot in [usage, other] {
+                print(SafeDiagnostics.summary(snapshot, activity: nil, success: nil))
+            }
+            let first = await CodexUsageProbe().fetchHistory()
+            let second = await ClaudeAccountUsage().fetchHistory()
+            print("Local totals present for both providers: " + String(first != nil && second != nil))
             print("Signed-out hint visible: " + String(other.fiveHour.message?.hasPrefix("Sign in to") == true))
         }
         return codex?.contains { $0.state == .working } == true
@@ -195,7 +224,7 @@ extension ActivityFixtures {
         await usage.refresh()
         let panel = AgentStatusPanel(store: store, usageStore: usage,
             appearance: AppearanceSettings(defaults: defaults), activeAgentSettings: ActiveAgentSettings(defaults: defaults),
-            appLauncher: AgentAppLauncher(), openSettings: {}, resize: {}, dismiss: {})
+            appLauncher: AgentAppLauncher(), openSettings: {}, resize: {}, dismiss: {}, refreshAll: {})
         let dark = ProcessInfo.processInfo.environment["PULSE_DARK"] != nil
         let renderer = ImageRenderer(content: panel.background(dark ? Color(white: 0.115) : Color.white)
             .environment(\.colorScheme, dark ? .dark : .light))
@@ -306,5 +335,49 @@ extension ActivityFixtures {
             guard screen.contains(moved) else { return false }
         }
         return true
+    }
+}
+
+extension ActivityFixtures {
+    static func unindexedTurn() async throws -> [Session] {
+        let root = try makeIndex(named: true, newChats: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        _ = await monitor.codex(now: now)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for id in ["unindexed", "archived", "two"] {
+            let log = """
+            {"payload":{"id":"\(id)","cwd":"/tmp/Repo","source":"vscode"}}
+            {"payload":{"type":"task_started","turn_id":"live"}}
+            """
+            try Data(log.utf8).write(to: folder.appendingPathComponent(id + ".jsonl"))
+        }
+        return await monitor.codex(now: now) ?? []
+    }
+
+    static func lockedHistory() async throws -> (String?, AgentState?, Bool) {
+        let root = try makeIndex(named: true, newChats: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = """
+        {"payload":{"id":"two","cwd":"/tmp/Repo","source":"vscode"}}
+        {"payload":{"type":"task_started","turn_id":"live"}}
+        """
+        try Data(log.utf8).write(to: folder.appendingPathComponent("log.jsonl"))
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        _ = await monitor.codex(now: now)
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open(root.appendingPathComponent("thread_history_10.sqlite").path, &db) == SQLITE_OK,
+              sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+        let fallback = await monitor.codex(now: now, force: true)
+        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+        await monitor.invalidateCaches()
+        let restored = await monitor.codex(now: now, force: true)
+        return (fallback?.first?.displayName, fallback?.first?.state, restored?.count == 2)
     }
 }

@@ -41,7 +41,7 @@ enum ProcessRunner {
         timeout: TimeInterval = 20,
         currentDirectory: URL? = nil
     ) async throws -> String {
-        guard let resolved = which(executable) else {
+        guard let resolved = executable.hasPrefix("/") ? executable : which(executable) else {
             throw ProcessRunnerError.executableNotFound(executable)
         }
 
@@ -169,7 +169,31 @@ enum ProcessRunner {
         return directories
     }
 
-    private static let cachedPath = loginShellPath()
+    // Re-read the login environment on explicit refresh, away from the UI.
+    private final class LoginPath: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = loginShellPath()
+        func read() -> String? { lock.withLock { value } }
+        func reload() {
+            let path = loginShellPath()
+            lock.withLock { value = path }
+        }
+    }
+    private static let loginPath = LoginPath()
+    private static var cachedPath: String? { loginPath.read() }
+
+    static func rediscover() async {
+        await Task.detached(priority: .utility) { loginPath.reload() }.value
+    }
+
+    static func installations(_ name: String, directories: [String]) -> [String] {
+        var seen = Set<String>()
+        return directories.compactMap { directory in
+            guard directory.hasPrefix("/"), let path = which(name, directories: [directory]),
+                  seen.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath().path).inserted else { return nil }
+            return path
+        }
+    }
 
     private static func loginShellPath() -> String? {
         let shellCandidates = [

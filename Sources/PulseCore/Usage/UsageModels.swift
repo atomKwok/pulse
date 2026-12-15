@@ -44,6 +44,9 @@ struct AgentUsageSnapshot: Sendable, Equatable {
     var additional: [UsageWindow] = []
 
     var source: UsageSource = .none
+    var clientVersion: ClientVersion?
+    var issue: PlanIssue?
+    var measuredAt: Date?
     var tokenHistory: TokenHistory?
     var scanningHistory = false
 
