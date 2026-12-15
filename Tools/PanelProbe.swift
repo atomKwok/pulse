@@ -100,8 +100,19 @@ struct PanelProbe {
             guard panel.frame.height > closed.height else { fatalError("Usage did not expand") }
             try await select("usage.metric", UsageMetric.tokens.rawValue, x: 335, y: 476)
             try await select("usage.metric", UsageMetric.value.rawValue, x: 83, y: 476)
-            try await click(x: 230, y: 874)
-            guard panel.frame == closed else { fatalError("Usage did not collapse") }
+            // On short displays the details button moves below the scroll viewport.
+            @MainActor func scrollToFooter(_ view: NSView) {
+                if let scroll = view as? NSScrollView, let document = scroll.documentView {
+                    let bottom = document.isFlipped ? max(0, document.bounds.height - scroll.contentSize.height) : 0
+                    document.scroll(NSPoint(x: 0, y: bottom))
+                } else {
+                    view.subviews.forEach { scrollToFooter($0) }
+                }
+            }
+            if let content = panel.contentView { scrollToFooter(content) }
+            try await Task.sleep(for: .milliseconds(300))
+            try await click(x: 230, y: 529 + panel.frame.height - closed.height)
+            guard panel.frame == closed else { print("Failed to collapse", panel.frame, closed); exit(1) }
             let sampler = Task.detached {
                 var frames = [Sample]()
                 while !Task.isCancelled {
