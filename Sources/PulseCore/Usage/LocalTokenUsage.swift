@@ -83,7 +83,10 @@ actor LocalTokenReader {
         var size = 0
         var offset = 0
         var modified = Date.distantPast
-        var readings: [Key: Reading] = [:]
+        var historyStart: Date
+        // Keep only populated entries between scans. Hash tables are needed
+        // only while merging updates or deduplicating across files.
+        var readings: [Dictionary<Key, Reading>.Element] = []
         var lastTotal = LocalTokenUsage()
         var hasResponseRecords = false
         var turnModel: String?
@@ -147,17 +150,26 @@ actor LocalTokenReader {
         }
         let name = compressed ? file.deletingPathExtension().lastPathComponent : file.lastPathComponent
         let size = Int(info.st_size)
-        var cursor = cursors.removeValue(forKey: file) ?? Cursor(name: name, inode: info.st_ino)
-        if cursor.inode == info.st_ino, size == cursor.size, cursor.modified == modified {
+        var cursor = cursors.removeValue(forKey: file) ?? Cursor(name: name, inode: info.st_ino, historyStart: start)
+        // The history window can move even if the file has not changed.
+        // Re-read earlier records if a clock or time zone change expands it.
+        if start >= cursor.historyStart, cursor.inode == info.st_ino, size == cursor.size, cursor.modified == modified {
+            if start > cursor.historyStart {
+                cursor.readings = cursor.readings.filter { $0.value.date >= start }
+                cursor.historyStart = start
+            }
             cursors[file] = cursor
             return
         }
-        if compressed || cursor.inode != info.st_ino || size <= cursor.size {
-            cursor = Cursor(name: name, inode: info.st_ino)
+        if start < cursor.historyStart || compressed || cursor.inode != info.st_ino || size <= cursor.size {
+            cursor = Cursor(name: name, inode: info.st_ino, historyStart: start)
         }
         guard let handle = try? FileHandle(forReadingFrom: file) else { return }
         defer { try? handle.close() }
-        cursor.readings = cursor.readings.filter { $0.value.date >= start }
+        var readings = Dictionary(uniqueKeysWithValues: cursor.readings.lazy
+            .filter { $0.value.date >= start }
+            .map { ($0.key, $0.value) })
+        cursor.readings = []
         var buffer = Data()
         var position = cursor.offset
         var skipLongLine = false
@@ -166,7 +178,7 @@ actor LocalTokenReader {
             buffer.append(bytes)
             var begin = buffer.startIndex
             while let newline = buffer[begin...].firstIndex(of: 10) {
-                if !skipLongLine { parse(buffer[begin..<newline], into: &cursor, start: start) }
+                if !skipLongLine { parse(buffer[begin..<newline], into: &cursor, readings: &readings, start: start) }
                 skipLongLine = false
                 begin = newline + 1
             }
@@ -189,15 +201,17 @@ actor LocalTokenReader {
             }
         }
         if Task.isCancelled { return }
-        if !skipLongLine && !buffer.isEmpty { parse(buffer, into: &cursor, start: start) }
+        if !skipLongLine && !buffer.isEmpty { parse(buffer, into: &cursor, readings: &readings, start: start) }
+        cursor.historyStart = start
+        cursor.readings = Array(readings)
         cursor.size = size
         cursor.modified = modified
         cursors[file] = cursor
     }
 
-    private func parse(_ line: Data, into cursor: inout Cursor, start: Date) {
+    private func parse(_ line: Data, into cursor: inout Cursor, readings: inout [Key: Reading], start: Date) {
         if agent == .codex {
-            parseRollout(line, into: &cursor, start: start)
+            parseRollout(line, into: &cursor, readings: &readings, start: start)
             return
         }
         guard line.range(of: marker) != nil, line.range(of: assistant) != nil,
@@ -213,7 +227,7 @@ actor LocalTokenReader {
                                      cacheRead: count(usage.cache_read_input_tokens))
         let reading = Reading(date: date, tokens: tokens, model: model, project: Self.folder(reply.cwd),
                               longWrites: usage.cache_creation?.ephemeral_1h_input_tokens ?? 0)
-        cursor.readings[key, default: reading].merge(reading)
+        readings[key, default: reading].merge(reading)
     }
 
     // Retain only the working directory's final component for the ranking.
@@ -228,7 +242,7 @@ actor LocalTokenReader {
     private let responseMarker = Data(#""token_usage_record""#.utf8)
     private let totalMarker = Data(#""token_count""#.utf8)
 
-    private func parseRollout(_ line: Data, into cursor: inout Cursor, start: Date) {
+    private func parseRollout(_ line: Data, into cursor: inout Cursor, readings: inout [Key: Reading], start: Date) {
         // Tool outputs can be megabytes long and never carry accounting records.
         if line.prefix(128).range(of: responseItem) != nil { return }
         guard line.range(of: contextMarker) != nil || line.range(of: sessionMarker) != nil
@@ -265,6 +279,6 @@ actor LocalTokenReader {
         guard date >= start else { return }
         let reading = Reading(date: date, tokens: tokens, model: payload.model ?? cursor.turnModel,
                               project: Self.folder(payload.cwd) ?? cursor.project)
-        cursor.readings[key, default: reading].merge(reading)
+        readings[key, default: reading].merge(reading)
     }
 }

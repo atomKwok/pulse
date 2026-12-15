@@ -1,6 +1,9 @@
 import AppKit
 
 enum PulseImages {
+    // Size the SVG before SwiftUI rasterizes it at the display scale.
+    static let panelIcon = appIcon(size: NSSize(width: 48, height: 48))
+
     static func appIcon(size: NSSize? = nil) -> NSImage? {
         resourceImage(
             named: "pulse-icon",
