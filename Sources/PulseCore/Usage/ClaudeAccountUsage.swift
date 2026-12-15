@@ -61,7 +61,7 @@ actor ClaudeAccountUsage: PlanReportingProbe {
     }
 
     static func clientReading(_ output: String, plan: String?) -> AgentUsageSnapshot? {
-        if clientSignedOut(output) { return .failure(.claude, message: "Sign in to the client to see plan limits.") }
+        if clientSignedOut(output) { return .failure(.claude, message: "Sign in to Claude Code to see plan limits.") }
         for line in output.split(separator: "\n") {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   obj["type"] as? String == "control_response",
