@@ -245,11 +245,9 @@ actor LocalTokenReader {
         let tokens: LocalTokenUsage
         let key: Key
         if event.type == "token_usage_record", let counts = payload.usage {
-            // Modern clients also emit cumulative snapshots for the same responses.
-            if !cursor.hasResponseRecords {
-                cursor.hasResponseRecords = true
-                cursor.readings.removeAll()
-            }
+            // Keep legacy increments before the format switch. Subsequent
+            // snapshots repeat the per-response records and are skipped.
+            cursor.hasResponseRecords = true
             let id = payload.response_id ?? ""
             let fallback = (payload.session_id ?? cursor.name) + ":" + event.timestamp
             key = Key(message: "response", request: id.isEmpty ? fallback : id)

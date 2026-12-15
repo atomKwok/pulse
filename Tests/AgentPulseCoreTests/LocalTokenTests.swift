@@ -28,6 +28,11 @@ import Testing
 }
 
 @Suite struct TokenPeriodTests {
+    @Test func formatSwitchPreservesEarlierIncrements() async throws {
+        let totals = try await LocalTokenFixtures.mixedHistory()
+        #expect(totals == [100, 120, 120])
+    }
+
     @Test func avoidsDuplicateRunningTotalsAndIncludedSubcounts() async throws {
         let history = try #require(try await LocalTokenFixtures.rolloutHistory())
         #expect(history.totals[.today]?.total == 180)

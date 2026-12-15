@@ -54,6 +54,29 @@ enum LocalTokenFixtures {
 }
 
 extension LocalTokenFixtures {
+    static func mixedHistory() async throws -> [Int?] {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("mixed.jsonl")
+        let now = Date()
+        let stamp = now.ISO8601Format()
+        func total(_ count: Int) -> String {
+            #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":\#(count)}}}}"#
+        }
+        let response = #"{"timestamp":"\#(stamp)","type":"token_usage_record","payload":{"response_id":"second","usage":{"input_tokens":20}}}"#
+        let reader = LocalTokenReader(agent: .codex)
+        try Data((total(100) + "\n").utf8).write(to: file)
+        let before = await reader.history(in: [root], now: now)
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data([response, response, total(120)].joined(separator: "\n").utf8))
+        try handle.close()
+        let incremental = await reader.history(in: [root], now: now)
+        let fresh = await LocalTokenReader(agent: .codex).history(in: [root], now: now)
+        return [before, incremental, fresh].map { $0?.totals[.today]?.total }
+    }
+
     static func rolloutHistory() async throws -> TokenHistory? {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
