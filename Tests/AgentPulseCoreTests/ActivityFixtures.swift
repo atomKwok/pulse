@@ -10,7 +10,7 @@ enum ActivityFixtures {
         return SessionMonitor.indexed(root: folder, now: Date())
     }
 
-    private static func makeIndex(named: Bool, newChats: Bool) throws -> URL {
+    private static func makeIndex(named: Bool, newChats: Bool, rollout: Bool = false) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         func create(_ name: String, _ sql: String) {
@@ -32,6 +32,12 @@ enum ActivityFixtures {
         INSERT INTO threads VALUES('one','/tmp/one','cli',0,''), ('two','/tmp/two','vscode',0,'');
         \(metadata)
         """)
+        if rollout {
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+            create("state_5.sqlite", """
+            UPDATE threads SET rollout_path='\(folder.path)/sessions/current.jsonl' WHERE id='two';
+            """)
+        }
         if newChats {
             create("state_5.sqlite", """
             ALTER TABLE threads ADD COLUMN created_at INTEGER;
@@ -57,6 +63,36 @@ enum ActivityFixtures {
         return folder
     }
 
+    static func resumedTurn(longTurn: Bool) async throws -> (Session?, Bool, Session?, Session?) {
+        let root = try ActivityFixtures.makeIndex(named: true, newChats: false, rollout: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("sessions/current.jsonl")
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        let now = Date()
+        func event(_ type: String, turn: String, seconds: Double) -> Data {
+            let date = now.addingTimeInterval(seconds).ISO8601Format(.init(includingFractionalSeconds: true))
+            let line = #"{"timestamp":"\#(date)","type":"event_msg","payload":{"type":"\#(type)","turn_id":"\#(turn)"}}"#
+            return Data((line + "\n").utf8)
+        }
+        try event("task_started", turn: "old", seconds: -60).write(to: file)
+        let initial = await monitor.codex(now: now)
+        let watched = await monitor.watchedPaths(for: [.codex]).contains(file.path)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: event("task_started", turn: "next", seconds: 2))
+        if longTurn {
+            try handle.write(contentsOf: Data(repeating: 10, count: 140_000))
+            try handle.write(contentsOf: event("item_completed", turn: "next", seconds: 3))
+        }
+        try handle.write(contentsOf: Data((#"{"payload":{"type":"custom_tool_call_output"}}"# + "\n").utf8))
+        let resumed = await monitor.codex(now: now.addingTimeInterval(3))
+        try handle.write(contentsOf: event("task_complete", turn: "next", seconds: 4))
+        let finished = await monitor.codex(now: now.addingTimeInterval(5))
+        return (initial?.first { $0.id == "two" }, watched, resumed?.first { $0.id == "two" },
+                finished?.first { $0.id == "two" })
+    }
+
     static func forcedScan() async throws -> Bool {
         let folder = try makeIndex(named: true, newChats: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -78,7 +114,7 @@ enum ActivityFixtures {
         ]], org: "example", plan: "Pro")
     }
 
-    static func tail(_ type: String) throws -> (state: AgentState, interrupted: Bool, turn: String?)? {
+    static func tail(_ type: String) throws -> RolloutReader.Event? {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }
         let line = #"{"type":"event_msg","payload":{"type":"\#(type)","turn_id":"a"}}"#

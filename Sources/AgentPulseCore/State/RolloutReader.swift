@@ -3,7 +3,7 @@ import Foundation
 /// Confined to SessionMonitor. Retain only the cursor and parsed session
 /// metadata. Re-read an incomplete final line on the next append.
 final class RolloutReader {
-    typealias Event = (state: AgentState, interrupted: Bool, turn: String?)
+    typealias Event = (state: AgentState, interrupted: Bool, turn: String?, time: TimeInterval?)
     private struct Cursor {
         let inode: ino_t
         let length: Int
@@ -38,7 +38,7 @@ final class RolloutReader {
         guard (try? handle.seek(toOffset: UInt64(offset))) != nil,
               let data = try? handle.read(upToCount: end - offset) else { return prior?.event }
         bytesRead += data.count
-        let event = SessionMonitor.lastEvent(in: data) ?? prior?.event
+        let event = SessionMonitor.lastEvent(in: data, previous: prior?.event)
         let next = offset + (data.lastIndex(of: 10).map { $0 + 1 } ?? 0)
         if cursors.count >= 256 && cursors[url] == nil { cursors.removeAll(keepingCapacity: true) }
         cursors[url] = Cursor(inode: attrs.st_ino, length: offset + data.count, modified: time,

@@ -9,6 +9,7 @@ actor SessionMonitor {
     private var index: SessionIndex?
     private var discoverAfter = Date.distantPast
     private var previousStamp: [Date?] = []
+    private var logPaths: [String] = []
     private var lastScan = Date.distantPast
     private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
     private var writerChecks: [String: (turn: String?, checked: Date, owner: pid_t?)] = [:]
@@ -62,6 +63,7 @@ actor SessionMonitor {
         guard agents.contains(.codex) else { return paths }
         paths.insert(locations.codex.path)
         paths.formUnion(index?.paths ?? [])
+        paths.formUnion(logPaths)
         if previousStamp.isEmpty {
             for folder in Self.logFolders(root: locations.codex, now: Date()) {
                 paths.insert(folder.path)
@@ -115,12 +117,19 @@ actor SessionMonitor {
             discoverAfter = now.addingTimeInterval(60)
         }
         if let index {
-            let stamp = index.paths.map { path in
+            func modified(_ path: String) -> Date? {
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
+            let databaseStamp = index.paths.map(modified)
+            let stamp = databaseStamp + logPaths.map(modified)
             guard force || stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
-            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader) {
-                previousStamp = rows.isEmpty ? [] : stamp
+            var logs: [String] = []
+            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader, onLog: { path in
+                if logs.count < 64 { logs.append(path) }
+            }) {
+                let currentStamp = logs == logPaths ? stamp : databaseStamp + logs.map(modified)
+                previousStamp = rows.isEmpty ? [] : currentStamp
+                logPaths = logs
                 lastScan = now
                 let result = rows.isEmpty ? rollouts(root: root, now: now) : rows
                 indexedSource = !rows.isEmpty || result.isEmpty
@@ -174,7 +183,9 @@ actor SessionMonitor {
         }
     }
 
-    static func indexed(root: URL, now: Date, index: SessionIndex? = nil, reader: RolloutReader = RolloutReader()) -> [Session]? {
+    static func indexed(root: URL, now: Date, index: SessionIndex? = nil,
+                        reader: RolloutReader = RolloutReader(),
+                        onLog: (String) -> Void = { _ in }) -> [Session]? {
         guard let index = index ?? SessionIndex.discover(in: root) else { return nil }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
@@ -217,7 +228,7 @@ actor SessionMonitor {
         SELECT t.id, t.cwd, t.source, u.status, u.turn_id,
                MAX(COALESCE(u.completed_at, u.started_at, 0), COALESCE(\(created), 0),
                    COALESCE(\(updated), 0)) AS activity, t.rollout_path,
-               COALESCE(\(explicit), \(inferred)), \(name)
+               COALESCE(\(explicit), \(inferred)), \(name), COALESCE(u.completed_at, u.started_at, 0)
         FROM catalog.threads t
         LEFT JOIN thread_turns u ON t.id=u.thread_id
           AND u.rollout_ordinal=(SELECT MAX(v.rollout_ordinal) FROM thread_turns v WHERE v.thread_id=t.id)
@@ -249,10 +260,22 @@ actor SessionMonitor {
                     projectName: text(7), sessionName: text(8), lastActivity: sqlite3_column_double(statement, 5)
                 )
                 let path = text(6)
-                if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
-                   let state = reader.latest(URL(fileURLWithPath: path)), state.state == .waiting,
-                   state.turn == nil || state.turn == session.turn {
-                    session.state = .waiting
+                let file = URL(fileURLWithPath: path).standardizedFileURL
+                if file.path.hasPrefix(root.appendingPathComponent("sessions").path + "/") {
+                    onLog(file.path)
+                    if let event = reader.latest(file) {
+                        // A resumed thread can switch logs while history still describes
+                        // the interrupted turn. Catalog edits are not turn timestamps.
+                        let indexedTime = sqlite3_column_double(statement, 9)
+                        if let id = event.turn, id != turn, let time = event.time, time > indexedTime {
+                            session.turn = id
+                            session.state = event.state
+                            session.interrupted = event.interrupted
+                            session.lastActivity = max(session.lastActivity, time)
+                        } else if busy, event.state == .waiting, event.turn == nil || event.turn == turn {
+                            session.state = .waiting
+                        }
+                    }
                 }
                 sessions.append(session)
             default: return nil
@@ -264,22 +287,39 @@ actor SessionMonitor {
         RolloutReader().latest(file)
     }
 
-    static func lastEvent(in data: Data) -> RolloutReader.Event? {
+    static func lastEvent(in data: Data, previous: RolloutReader.Event? = nil) -> RolloutReader.Event? {
+        // Tool outputs can lack a turn ID. Keep their state while looking back
+        // for the turn that produced them, including across incremental reads.
+        var pending: AgentState?
         for line in data.split(separator: 10).reversed() {
             guard let entry = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   let payload = entry["payload"] as? [String: Any] else { continue }
             let turn = payload["turn_id"] as? String
-            switch payload["type"] as? String {
-            case "task_started", "turn_started": return (.working, false, turn)
-            case "task_complete", "turn_complete": return (.idle, false, turn)
-            case "turn_aborted", "turn_failed": return (.idle, true, turn)
-            case "request_user_input", "exec_approval_request", "apply_patch_approval_request": return (.waiting, false, turn)
-            case "function_call" where payload["name"] as? String == "request_user_input": return (.waiting, false, turn)
-            case "function_call_output", "custom_tool_call_output": return (.working, false, turn)
+            let state: AgentState
+            let type = payload["type"] as? String
+            switch type {
+            case "task_started", "turn_started": state = .working
+            case "item_completed" where entry["type"] as? String == "event_msg" && turn != nil:
+                // Long turns can outgrow the tail window before the first scan.
+                if previous?.turn == turn && previous?.state == .idle { return previous }
+                state = .working
+            case "task_complete", "turn_complete", "turn_aborted", "turn_failed": state = .idle
+            case "request_user_input", "exec_approval_request", "apply_patch_approval_request": state = .waiting
+            case "function_call" where payload["name"] as? String == "request_user_input": state = .waiting
+            case "function_call_output", "custom_tool_call_output": state = .working
             default: continue
             }
+            if turn == nil && state != .idle {
+                pending = pending ?? state
+                continue
+            }
+            let time = (entry["timestamp"] as? String).flatMap {
+                try? Date($0, strategy: .iso8601).timeIntervalSince1970
+            }
+            return (state == .idle ? state : pending ?? state, type == "turn_aborted" || type == "turn_failed", turn, time)
         }
-        return nil
+        if let pending, previous?.state != .idle { return (pending, false, previous?.turn, previous?.time) }
+        return previous
     }
 
     static func logFolders(root: URL, now: Date) -> [URL] {

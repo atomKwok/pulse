@@ -61,6 +61,21 @@ import Testing
         #expect(rows.first { !$0.cli }?.interrupted == true)
     }
 
+    @Test(arguments: [false, true])
+    func resumedTurnWithStaleHistory(longTurn: Bool) async throws {
+        let (initial, watched, resumed, finished) = try await ActivityFixtures.resumedTurn(longTurn: longTurn)
+        #expect(initial?.state == .idle)
+        #expect(watched)
+        let chat = try #require(resumed)
+        #expect(chat.state == .working)
+        #expect(chat.turn == "next")
+        #expect(chat.displayName == "Snowcap")
+        let end = try #require(finished)
+        #expect(end.state == .idle)
+        #expect(end.turn == "next")
+        #expect(!end.interrupted)
+    }
+
     @Test func truncatedLog() throws {
         #expect(try ActivityFixtures.tail("task_started")?.state == .working)
         #expect(try ActivityFixtures.tail("task_complete")?.state == .idle)
