@@ -3,18 +3,21 @@ import UserNotifications
 
 @MainActor
 final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate {
-    private let center = UNUserNotificationCenter.current()
+    private lazy var center = UNUserNotificationCenter.current()
     private let preferences: NotificationPreferences
     private var hosts: [String: String] = [:]
 
     init(preferences: NotificationPreferences) {
         self.preferences = preferences
         super.init()
+        // Unbundled probe binaries have no notification center.
+        #if !PANEL_PROBE
         center.delegate = self
         Task {
             do { _ = try await center.requestAuthorization(options: [.alert, .sound]) }
             catch { NSLog("Notification permission unavailable") }
         }
+        #endif
     }
 
     private var pending: [String: Task<Void, Never>] = [:]
@@ -67,11 +70,15 @@ final class AgentNotificationService: NSObject, UNUserNotificationCenterDelegate
     }
 
     func permission() async -> String {
+        #if PANEL_PROBE
+        return "Allowed"
+        #else
         switch await center.notificationSettings().authorizationStatus {
         case .authorized, .provisional: return "Allowed"
         case .denied: return "Blocked in System Settings"
         default: return "Not yet allowed"
         }
+        #endif
     }
 
     func test(_ agent: AgentKind) async -> String {
