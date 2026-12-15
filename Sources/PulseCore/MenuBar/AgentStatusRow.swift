@@ -50,8 +50,14 @@ struct AgentStatusRow: View {
             }
             if isAppUnavailable { Text("App not found").foregroundStyle(.secondary) }
             if usage.windows.isEmpty {
-                Text(UsageWindowFormatter.availabilityMessage(availability) ?? "Checking usage…")
-                    .foregroundStyle(.secondary).lineLimit(2)
+                if snapshot.agent == .claude && availability == .notLoggedIn {
+                    Text("Sign in to Claude Code to see plan limits.")
+                        .foregroundStyle(.secondary)
+                        .help("Run claude auth login in Terminal, then refresh usage.")
+                } else {
+                    Text(UsageWindowFormatter.availabilityMessage(availability) ?? "Checking usage…")
+                        .foregroundStyle(.secondary).lineLimit(2)
+                }
             }
             ForEach([usage.fiveHour, usage.weekly].filter { $0.usedPercentage != nil }) { window in
                 UsageBar(label: window.id, window: window, accent: accent)

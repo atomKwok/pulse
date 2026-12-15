@@ -73,7 +73,7 @@ import Testing
     @Test func authStatesMapToFriendlyText() {
         #expect(UsageWindowFormatter.availabilityMessage(.missingAuth) == "Not logged in")
         #expect(UsageWindowFormatter.availabilityMessage(.notLoggedIn) == "Not logged in")
-        #expect(UsageWindowFormatter.availabilityMessage(.accessDenied) == "Keychain access denied")
+        #expect(UsageWindowFormatter.availabilityMessage(.limitsUnavailable) == "Plan limits unavailable")
         #expect(UsageWindowFormatter.availabilityMessage(.sessionExpired) == "Session expired — log in again")
         #expect(UsageWindowFormatter.availabilityMessage(.notInstalled) == "CLI not found")
     }

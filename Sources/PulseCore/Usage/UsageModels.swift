@@ -28,7 +28,6 @@ struct UsageWindow: Identifiable, Sendable, Equatable {
 }
 
 enum UsageSource: String, Sendable {
-    case account = "Account"
     case localTokens = "Local token logs"
     case client = "Local client"
     case desktop = "Desktop history"

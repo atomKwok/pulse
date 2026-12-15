@@ -22,7 +22,6 @@ enum SafeDiagnostics {
         case .available: return "Available"
         case .loading: return "Checking"
         case .limitsUnavailable: return "Plan limits unavailable"
-        case .accessDenied: return "Access denied"
         case .missingAuth, .notLoggedIn, .sessionExpired: return "Sign-in required"
         case .notInstalled: return "Client missing"
         case .error: return "Check failed"

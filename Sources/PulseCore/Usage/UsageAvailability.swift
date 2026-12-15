@@ -7,7 +7,6 @@ enum UsageAvailability: Equatable, Sendable {
     case available
     case missingAuth
     case limitsUnavailable
-    case accessDenied
     case sessionExpired
     case notInstalled
     case notLoggedIn
@@ -59,9 +58,6 @@ enum UsageAvailabilityClassifier {
         }
         if normalized.hasPrefix("sign in to ") {
             return AgentUsageStatus(agent: agent, availability: .notLoggedIn, message: message)
-        }
-        if normalized.contains("keychain access denied") {
-            return AgentUsageStatus(agent: agent, availability: .accessDenied, message: message)
         }
         if normalized.contains("session expired")
             || normalized.contains("authentication failed") {

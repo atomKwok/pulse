@@ -29,81 +29,30 @@ import Testing
     }
 }
 
-@Suite struct ClaudeUsageProbeTests {
-    @Test func mapsUsageIntoSnapshot() async {
-        let snapshot = await ClaudeUsageFixtures.fetchWithValidFileCredentials()
-
-        #expect(snapshot.agent == .claude)
-        #expect(snapshot.fiveHour.usedPercentage == 42.5)
-        #expect(snapshot.fiveHour.resetsAt != nil)
-        #expect(snapshot.fiveHour.message == nil)
-        #expect(snapshot.weekly.usedPercentage == 67.0)
-        #expect(snapshot.detail == "Max")
+@Suite struct ClaudeClientTests {
+    @Test func clientResponseContainsReportedLimitsOnly() {
+        let response = #"{"type":"control_response","response":{"request_id":"limits","subtype":"success","response":{"rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":33}}}}}"#
+        let snapshot = ClaudeAccountUsage.clientReading(response, plan: "Pro")
+        #expect(snapshot?.weekly.usedPercentage == 33)
+        #expect(snapshot?.fiveHour.usedPercentage == nil)
+        #expect(snapshot?.source == .client)
+        #expect(snapshot?.detail == "Pro")
     }
 
-    @Test func missingCredentialsProduceFailureSnapshot() async {
-        let snapshot = await ClaudeUsageFixtures.fetchWithoutCredentials()
-
-        #expect(snapshot.fiveHour.usedPercentage == nil)
-        #expect(snapshot.fiveHour.message == "Claude credentials not found.")
-        #expect(snapshot.weekly.message == "Claude credentials not found.")
-    }
-
-    @Test func retriesOnceAfterAuthFailure() async {
-        let result = await ClaudeUsageFixtures.fetchRetriesAfterAuthFailure()
-
-        #expect(result.refreshCalls == 1)
-        #expect(result.snapshot.fiveHour.usedPercentage == 42.5)
-    }
-
-    @Test func environmentTokenIsNeverRefreshed() async {
-        let result = await ClaudeUsageFixtures.fetchWithEnvironmentToken()
-
-        #expect(result.refreshCalls == 0)
-        #expect(result.snapshot.fiveHour.usedPercentage == 42.5)
-    }
-
-    @Test func expiredSessionWithoutRefreshTokenReportsExpiry() async {
-        let message = await ClaudeUsageFixtures.fetchWithExpiredNonRefreshableCredentials()
-
-        #expect(message == "Claude session expired; log in again.")
-    }
-
-    @Test func desktopRefreshIsRememberedInMemory() async {
-        let refreshCalls = await ClaudeUsageFixtures.desktopRefreshCountAcrossTwoFetches()
-
-        #expect(refreshCalls == 1)
-    }
-}
-
-@Suite struct ClaudeSubscriptionFormattingTests {
-    @Test func knownTiersAreFormatted() {
-        #expect(ClaudeUsageFixtures.formatTier("claude_max") == "Max")
-        #expect(ClaudeUsageFixtures.formatTier("claude_pro") == "Pro")
-        #expect(ClaudeUsageFixtures.formatTier("api") == "API")
-    }
-
-    @Test func unknownTierPassesThrough() {
-        #expect(ClaudeUsageFixtures.formatTier("claude_team") == "claude_team")
-    }
-}
-
-@Suite struct DesktopCacheTests {
-    @Test func ignoresAnotherAccountOrSource() {
-        let original = ClaudeCredentialFixtures.keychainCredentials(accessToken: "first")
-        let cache = ClaudeUsageProbe.DesktopRefresh(original: original.oauth, updated: original)
-        #expect(cache.match(original) == nil)
-        var changed = ClaudeCredentialResult(oauth: original.oauth, source: .desktop, fullData: [:])
-        changed.oauth.accessToken = "second"
-        #expect(cache.match(changed) == nil)
-    }
-}
-
-@Suite struct ClientSignOutTests {
-    @Test func explicitSignOutStopsDesktopFallback() throws {
+    @Test func onlyReportSignedOutWhenConfirmed() {
         let response = #"{"type":"control_response","response":{"request_id":"init","response":{"account":{"tokenSource":"none"}}}}"#
-        let snapshot = try #require(ClaudeAccountUsage.clientReading(response, plan: nil))
+        #expect(ClaudeAccountUsage.clientSignedOut(response))
+        #expect(!ClaudeAccountUsage.clientSignedOut("unavailable"))
+        guard let snapshot = ClaudeAccountUsage.clientReading(response, plan: nil) else {
+            Issue.record("A confirmed sign-out must stop history fallback")
+            return
+        }
         #expect(UsageAvailabilityClassifier.status(for: snapshot).availability == .notLoggedIn)
-        #expect(ClaudeAccountUsage.clientReading("unavailable", plan: nil) == nil)
+    }
+
+    @Test func missingOrUnsupportedClientReturnsNoQuotas() {
+        #expect(ClaudeAccountUsage.clientReading("", plan: nil) == nil)
+        let response = #"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"unsupported"}}"#
+        #expect(ClaudeAccountUsage.clientReading(response, plan: nil) == nil)
     }
 }

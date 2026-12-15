@@ -35,6 +35,8 @@ struct AgentStatusPanel: View {
                     openSettings()
                 } label: {
                     Label("Settings", systemImage: "gearshape")
+                        .frame(minWidth: 104, minHeight: 26, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
                 Spacer()
                 Button {

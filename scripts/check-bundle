@@ -21,6 +21,13 @@ done
 if [[ "${UNIVERSAL:-0}" = 1 ]]; then
   lipo "$bin" -verify_arch x86_64 arm64
 fi
+# Account authentication belongs to the clients. Check the executable
+# itself, since linked system frameworks can use protected storage internally.
+symbols="$(nm -arch all -u "$bin")"
+if grep -Eq '_(SecItem(CopyMatching|Add|Update|Delete)|SecKeychain[A-Za-z]+)$' <<<"$symbols"; then
+  echo "Unexpected direct credential storage dependency" >&2
+  exit 1
+fi
 codesign --verify --strict --deep "$app"
 codesign -dv --verbose=4 "$app" 2>&1 | grep 'flags=.*runtime' >/dev/null
 

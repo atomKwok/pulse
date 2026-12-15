@@ -2,19 +2,18 @@ import Foundation
 
 actor ClaudeAccountUsage: PlanReportingProbe {
     private let tokens = LocalTokenReader()
-    private let legacy = ClaudeUsageProbe()
 
     func fetch(trigger: RefreshTrigger, reportPlan: @Sendable (AgentUsageSnapshot) async -> Void) async -> AgentUsageSnapshot {
         let locations = SessionLocations()
         async let local = tokens.history(in: [locations.claude.appendingPathComponent("projects")])
-        var snapshot = await planLimits(locations, trigger: trigger)
+        var snapshot = await planLimits(locations)
         if !snapshot.windows.isEmpty { await reportPlan(snapshot) }
         snapshot.tokenHistory = await local
         if snapshot.windows.isEmpty && snapshot.tokenHistory != nil { snapshot.source = .localTokens }
         return snapshot
     }
 
-    private func planLimits(_ locations: SessionLocations, trigger: RefreshTrigger) async -> AgentUsageSnapshot {
+    private func planLimits(_ locations: SessionLocations) async -> AgentUsageSnapshot {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let profile = Self.read(locations.profile)
         let account = profile?["oauthAccount"] as? [String: Any]
@@ -26,9 +25,8 @@ actor ClaudeAccountUsage: PlanReportingProbe {
            let snapshot = Self.desktop(history, org: account?["organizationUuid"] as? String, plan: plan) {
             return snapshot
         }
-        var snapshot = await legacy.fetch(trigger: trigger)
-        if !snapshot.windows.isEmpty { snapshot.source = .account }
-        if snapshot.detail == nil { snapshot.detail = plan }
+        var snapshot = AgentUsageSnapshot.failure(.claude, message: "Plan limits unavailable")
+        snapshot.detail = plan
         return snapshot
     }
 
@@ -63,7 +61,7 @@ actor ClaudeAccountUsage: PlanReportingProbe {
     }
 
     static func clientReading(_ output: String, plan: String?) -> AgentUsageSnapshot? {
-        if clientSignedOut(output) { return .failure(.claude, message: "Sign in to the client to see plan limits.") }
+        if clientSignedOut(output) { return .failure(.claude, message: "Sign in to Claude Code to see plan limits.") }
         for line in output.split(separator: "\n") {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   obj["type"] as? String == "control_response",
@@ -105,7 +103,7 @@ extension ClaudeUsageResponse {
     func snapshot(plan: String?) -> AgentUsageSnapshot {
         func window(_ quota: ClaudeQuotaData?, _ kind: UsageWindowKind) -> UsageWindow {
             UsageWindow(kind: kind, usedPercentage: quota?.utilization,
-                        resetsAt: ClaudeUsageProbe.parseISODate(quota?.resetsAt), message: nil)
+                        resetsAt: UsageTimestamp.parseISODate(quota?.resetsAt), message: nil)
         }
         let reading = AgentUsageSnapshot(agent: .claude, fiveHour: window(fiveHour, .fiveHour),
             weekly: window(sevenDay, .weekly), detail: plan,

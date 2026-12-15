@@ -19,10 +19,10 @@ import Testing
         #expect(UsageStoreFixtures.availability(for: snapshot) == .missingAuth)
     }
 
-    @Test func claudeKeychainDenialIsAccessDenied() {
-        let snapshot = UsageStoreFixtures.failure(.claude, message: "Claude Keychain access denied.")
+    @Test func claudeCanReportMissingPlanLimits() {
+        let snapshot = UsageStoreFixtures.failure(.claude, message: "Plan limits unavailable")
 
-        #expect(UsageStoreFixtures.availability(for: snapshot) == .accessDenied)
+        #expect(UsageStoreFixtures.availability(for: snapshot) == .limitsUnavailable)
     }
 
     @Test func claudeExpiredSessionIsSessionExpired() {
