@@ -339,6 +339,24 @@ extension ActivityFixtures {
 }
 
 extension ActivityFixtures {
+    static func unindexedTurn() async throws -> [Session] {
+        let root = try makeIndex(named: true, newChats: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        _ = await monitor.codex(now: now)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for id in ["unindexed", "archived", "two"] {
+            let log = """
+            {"payload":{"id":"\(id)","cwd":"/tmp/Repo","source":"vscode"}}
+            {"payload":{"type":"task_started","turn_id":"live"}}
+            """
+            try Data(log.utf8).write(to: folder.appendingPathComponent(id + ".jsonl"))
+        }
+        return await monitor.codex(now: now) ?? []
+    }
+
     static func lockedHistory() async throws -> (String?, AgentState?, Bool) {
         let root = try makeIndex(named: true, newChats: false)
         defer { try? FileManager.default.removeItem(at: root) }

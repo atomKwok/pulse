@@ -68,15 +68,7 @@ actor SessionMonitor {
         paths.formUnion(index?.paths ?? [])
         paths.formUnion(logPaths)
         paths.insert(labels.file.path)
-        if previousStamp.isEmpty {
-            for folder in Self.logFolders(root: locations.codex, now: Date()) {
-                paths.insert(folder.path)
-                let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-                for name in files.suffix(64) where name.hasSuffix(".jsonl") {
-                    paths.insert(folder.appendingPathComponent(name).path)
-                }
-            }
-        }
+        paths.formUnion(Self.logFolders(root: locations.codex, now: Date()).map(\.path))
         return paths
     }
 
@@ -141,29 +133,38 @@ actor SessionMonitor {
             func modified(_ path: String) -> Date? {
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
-            let databaseStamp = (index.paths + [labels.file.path]).map(modified)
+            let folders = Self.logFolders(root: root, now: now)
+            let databaseStamp = (index.paths + [labels.file.path] + folders.map(\.path)).map(modified)
             let stamp = databaseStamp + logPaths.map(modified)
             guard force || stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
-            var logs: [String] = []
-            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader, onLog: { path in
-                if logs.count < 64 { logs.append(path) }
+            var indexedPaths = Set<String>()
+            if let rows = Self.indexed(root: root, now: now, index: index, reader: reader, onLog: {
+                indexedPaths.insert($0)
             }) {
-                let currentStamp = logs == logPaths ? stamp : databaseStamp + logs.map(modified)
-                previousStamp = rows.isEmpty ? [] : currentStamp
-                logPaths = logs
+                // A thread can start writing before the catalog has a row for it.
+                // Never let an old rollout replace an indexed thread.
+                var paths = Array(indexedPaths.sorted().prefix(64))
+                let known = Set(rows.map(\.id))
+                let extra = rollouts(root: root, now: now, excluding: indexedPaths, watching: &paths)
+                    .filter { !known.contains($0.id) }
+                let discovered = labels.named(extra, catalog: index.catalog)
+                previousStamp = paths == logPaths ? stamp : databaseStamp + paths.map(modified)
+                logPaths = paths
                 lastScan = now
-                let result = rows.isEmpty ? rollouts(root: root, now: now) : rows
-                indexedSource = !rows.isEmpty || result.isEmpty
+                indexedSource = !rows.isEmpty || discovered.isEmpty
                 disconnected.remove(.codex)
-                return reconcile(labels.named(result), now: now)
+                let result = labels.named(rows) + discovered
+                return reconcile(result, now: now)
             }
             previousStamp = []
         }
         indexedSource = false
-        logPaths.removeAll()
-        let rows = rollouts(root: root, now: now)
-        if rows.isEmpty { disconnected.insert(.codex) } else { disconnected.remove(.codex) }
-        return reconcile(labels.named(rows, catalog: index?.catalog), now: now)
+        var paths: [String] = []
+        let rows = rollouts(root: root, now: now, excluding: [], watching: &paths)
+        logPaths = paths
+        let result = labels.named(rows, catalog: index?.catalog)
+        if result.isEmpty { disconnected.insert(.codex) } else { disconnected.remove(.codex) }
+        return reconcile(result, now: now)
     }
 
     // A historic in-progress row alone is not proof of a live turn. Where the
@@ -353,17 +354,18 @@ actor SessionMonitor {
         return [now, now.addingTimeInterval(-86400)].map { root.appendingPathComponent("sessions/" + date.string(from: $0)) }
     }
 
-    private func rollouts(root: URL, now: Date) -> [Session] {
+    private func rollouts(root: URL, now: Date, excluding: Set<String>, watching paths: inout [String]) -> [Session] {
         // A resumed thread can have several files. Resolve it once before
         // writer checks, notifications and the panel consume the snapshot.
         var latest: [String: Session] = [:]
         for folder in Self.logFolders(root: root, now: now) {
             let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             for file in files.sorted(by: { $0.path < $1.path }) {
-                guard file.pathExtension == "jsonl",
+                guard file.pathExtension == "jsonl", !excluding.contains(file.path),
                       let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      now.timeIntervalSince(modified) < 86400,
-                      var session = reader.session(file) else { continue }
+                      now.timeIntervalSince(modified) < 86400 else { continue }
+                if paths.count < 64 { paths.append(file.path) }
+                guard var session = reader.session(file) else { continue }
                 if session.lastActivity == 0 { session.lastActivity = modified.timeIntervalSince1970 }
                 if let prior = latest[session.id], prior.lastActivity >= session.lastActivity { continue }
                 latest[session.id] = session

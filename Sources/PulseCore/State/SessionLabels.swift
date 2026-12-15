@@ -52,8 +52,11 @@ struct SessionLabels {
         defer { sqlite3_finalize(query) }
         guard sqlite3_prepare_v2(db, sql, -1, &query, nil) == SQLITE_OK else { return rows }
         return rows.compactMap { row in
-            return row.id.withCString { id -> Session? in
-                defer { sqlite3_reset(query); sqlite3_clear_bindings(query) }
+            row.id.withCString { id -> Session? in
+                defer {
+                    sqlite3_reset(query)
+                    sqlite3_clear_bindings(query)
+                }
                 guard sqlite3_bind_text(query, 1, id, -1, nil) == SQLITE_OK,
                       sqlite3_step(query) == SQLITE_ROW else { return row }
                 guard sqlite3_column_int(query, 0) == 0 else { return nil }
@@ -101,5 +104,4 @@ struct SessionLabels {
             return result
         }
     }
-
 }

@@ -201,6 +201,14 @@ import Testing
 }
 
 @Suite struct ActivityReliabilityTests {
+    @Test func newLogsDoNotWaitForIndexOrReviveArchivedThreads() async throws {
+        let rows = try await ActivityFixtures.unindexedTurn()
+        #expect(rows.first { $0.id == "unindexed" }?.state == .working)
+        #expect(rows.filter { $0.id == "two" }.count == 1)
+        #expect(rows.first { $0.id == "two" }?.state == .idle)
+        #expect(!rows.contains { $0.id == "archived" })
+    }
+
     @Test func catalogNamesSurviveLockedHistory() async throws {
         let (label, state, restored) = try await ActivityFixtures.lockedHistory()
         #expect(label == "Snowcap")
