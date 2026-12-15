@@ -87,6 +87,8 @@ enum UsageSnapshotMerger {
     ) -> AgentUsageSnapshot {
         var snapshot = previous
         snapshot.source = .cached
+        snapshot.issue = current.issue
+        snapshot.clientVersion = current.clientVersion ?? previous.clientVersion
         snapshot.tokenHistory = current.tokenHistory
         let message = current.fiveHour.message ?? current.weekly.message ?? "refresh failed"
         snapshot.detail = cachedDetail(previous.detail, message: message)

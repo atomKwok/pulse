@@ -105,7 +105,7 @@ struct AgentStatusPanel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Pulse")
                     .pulseFont(size: 16)
-                Text(UsageWindowFormatter.lastUpdatedText(usageStore.lastUpdated, now: Date()))
+                Text(usageStore.refreshLabel)
                     .pulseFont(size: 11)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

@@ -64,3 +64,30 @@ import Testing
         #expect(ClaudeAccountUsage.clientReading(response, plan: nil) == nil)
     }
 }
+
+@Suite struct ClientDiscoveryTests {
+    @Test func unsupportedClientFallsThroughOnce() async throws {
+        let (count, snapshot) = try await ClaudeUsageFixtures.competingClients(signedOut: false)
+        #expect(count == 2)
+        #expect(snapshot.weekly.usedPercentage == 12)
+        #expect(snapshot.clientVersion?.value == "2.4.6")
+        #expect(snapshot.issue == nil)
+    }
+
+    @Test func signOutStopsClientDiscovery() async throws {
+        let (_, snapshot) = try await ClaudeUsageFixtures.competingClients(signedOut: true)
+        #expect(snapshot.windows.isEmpty)
+        #expect(snapshot.issue == .signedOut)
+    }
+
+    @Test func diagnosticsOnlyExposeVersionAndKnownFailure() {
+        var snapshot = AgentUsageSnapshot.failure(.codex, message: "sensitive account data")
+        snapshot.issue = .timedOut
+        snapshot.clientVersion = ClientVersion("client/1.2.3 (private path)")
+        let report = SafeDiagnostics.summary(snapshot, activity: .logs, success: nil)
+        #expect(report.contains("1.2.3"))
+        #expect(report.contains("timed out"))
+        #expect(!report.contains("private"))
+        #expect(!report.contains("sensitive"))
+    }
+}

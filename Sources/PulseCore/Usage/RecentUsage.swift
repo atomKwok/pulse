@@ -3,7 +3,7 @@ import Foundation
 extension CodexUsageProbe {
     /// Use only recent, timestamped account snapshots when the server is
     /// temporarily offline. Never estimate limits from token counts.
-    func recentLimits(now: Date = Date()) -> CodexRateLimits? {
+    func recentLimits(now: Date = Date()) -> (limits: CodexRateLimits, date: Date)? {
         let root = SessionLocations().codex
         var candidates: [(URL, Date)] = []
         for folder in SessionMonitor.logFolders(root: root, now: now) {
@@ -35,7 +35,7 @@ extension CodexUsageProbe {
                 break
             }
         }
-        return result
+        return result.map { ($0, newest) }
     }
 
     func logLimits(_ bucket: [String: Any], now: Date = Date()) -> CodexRateLimits? {

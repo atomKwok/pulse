@@ -201,35 +201,49 @@ import Testing
 }
 
 @MainActor @Suite struct ProgressiveUsageTests {
-    private struct Probe: PlanReportingProbe {
-        let duringScan: @MainActor @Sendable () -> Void
+    private struct Probe: UsageProbing, HistoryProviding {
+        let slowPlan: Bool
 
-        func fetch(trigger: RefreshTrigger,
-                   reportPlan: @Sendable (AgentUsageSnapshot) async -> Void) async -> AgentUsageSnapshot {
-            var plan = UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)
-            await reportPlan(plan)
-            await duringScan()
-            plan.tokenHistory = TokenHistory(totals: [.quarter: LocalTokenUsage(output: 123)])
-            return plan
+        func fetch(trigger: RefreshTrigger) async -> AgentUsageSnapshot {
+            if slowPlan { try? await Task.sleep(for: .milliseconds(150)) }
+            return UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)
+        }
+
+        func fetchHistory() async -> TokenHistory? {
+            if !slowPlan { try? await Task.sleep(for: .milliseconds(150)) }
+            return TokenHistory(totals: [.quarter: LocalTokenUsage(output: 123)])
         }
     }
 
-    private final class Observer {
-        weak var store: UsageStore?
-        var observed = false
-    }
-
-    @Test func planAppearsBeforeHistoryAndThenSettles() async {
-        let observer = Observer()
-        let probe = Probe {
-            let interim = observer.store?.snapshot(for: .codex)
-            observer.observed = interim?.scanningHistory == true && interim?.weekly.usedPercentage == 30
+    @Test(arguments: [true, false])
+    func planAndHistoryPublishIndependently(slowPlan: Bool) async {
+        let store = UsageStore(probes: [.codex: Probe(slowPlan: slowPlan)],
+                               activeAgentsProvider: { [.codex] }, startRefreshLoop: false)
+        async let fetching: Void = store.refresh()
+        while store.lastSuccess.isEmpty && store.lastHistorySuccess.isEmpty { await Task.yield() }
+        let interim = store.snapshot(for: .codex)
+        if slowPlan {
+            #expect(interim.tokenHistory != nil)
+            #expect(store.lastUpdated == nil)
+        } else {
+            #expect(interim.scanningHistory)
+            #expect(interim.weekly.usedPercentage == 30)
         }
-        let store = UsageStore(probes: [.codex: probe], startRefreshLoop: false)
-        observer.store = store
-        await store.refresh()
-        #expect(observer.observed)
+        await fetching
         #expect(store.snapshot(for: .codex).tokenHistory?.totals[.quarter]?.total == 123)
+        #expect(store.snapshot(for: .codex).weekly.usedPercentage == 30)
         #expect(!store.snapshot(for: .codex).scanningHistory)
+    }
+
+    @Test func tokenOnlySuccessDoesNotRefreshPlanAge() async {
+        var missing = AgentUsageSnapshot.failure(.claude, message: "Plan limits unavailable")
+        missing.tokenHistory = TokenHistory()
+        let (store, _, _) = UsageStoreFixtures.makeStore(claude: [missing], codex: [
+            UsageStoreFixtures.usage(.codex, fiveHour: 25, weekly: 50)
+        ])
+        await store.refresh()
+        #expect(store.lastUpdated == nil)
+        #expect(store.lastSuccess[.claude] == nil)
+        #expect(store.refreshLabel == "Some limits unavailable")
     }
 }

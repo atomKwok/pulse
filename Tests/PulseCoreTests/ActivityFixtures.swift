@@ -184,7 +184,12 @@ enum ActivityFixtures {
         if ProcessInfo.processInfo.environment["PULSE_CHECK_USAGE"] == "1" {
             let other = await ClaudeAccountUsage().fetch(trigger: .automatic)
             print("Plan windows returned: \(other.windows.count)")
-            print("Local totals present for both providers: " + String(usage.tokenHistory != nil && other.tokenHistory != nil))
+            for snapshot in [usage, other] {
+                print(SafeDiagnostics.summary(snapshot, activity: nil, success: nil))
+            }
+            let first = await CodexUsageProbe().fetchHistory()
+            let second = await ClaudeAccountUsage().fetchHistory()
+            print("Local totals present for both providers: " + String(first != nil && second != nil))
             print("Signed-out hint visible: " + String(other.fiveHour.message?.hasPrefix("Sign in to") == true))
         }
         return codex?.contains { $0.state == .working } == true

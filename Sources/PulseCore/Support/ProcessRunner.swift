@@ -169,7 +169,24 @@ enum ProcessRunner {
         return directories
     }
 
-    private static let cachedPath = loginShellPath()
+    // Re-read the login environment on explicit refresh, away from the UI.
+    private static let pathLock = NSLock()
+    nonisolated(unsafe) private static var loginPath = loginShellPath()
+    private static var cachedPath: String? { pathLock.withLock { loginPath } }
+
+    static func rediscover() async {
+        let path = await Task.detached(priority: .utility) { loginShellPath() }.value
+        pathLock.withLock { loginPath = path }
+    }
+
+    static func installations(_ name: String, directories: [String]) -> [String] {
+        var seen = Set<String>()
+        return directories.compactMap { directory in
+            guard directory.hasPrefix("/"), let path = which(name, directories: [directory]),
+                  seen.insert(URL(fileURLWithPath: path).resolvingSymlinksInPath().path).inserted else { return nil }
+            return path
+        }
+    }
 
     private static func loginShellPath() -> String? {
         let shellCandidates = [

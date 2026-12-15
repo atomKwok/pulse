@@ -9,7 +9,8 @@ struct DiagnosticsView: View {
     @State private var copied = false
 
     private func section(_ agent: AgentKind) -> String {
-        SafeDiagnostics.summary(usage.snapshot(for: agent), activity: health.sources[agent], success: usage.lastSuccess[agent])
+        SafeDiagnostics.summary(usage.snapshot(for: agent), activity: health.sources[agent], success: usage.lastSuccess[agent],
+                                historySuccess: usage.lastHistorySuccess[agent])
     }
 
     var body: some View {

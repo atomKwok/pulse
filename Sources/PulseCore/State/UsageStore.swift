@@ -5,14 +5,30 @@ import Foundation
 final class UsageStore: ObservableObject {
     @Published private(set) var snapshots: [AgentKind: AgentUsageSnapshot]
     @Published private(set) var lastSuccess: [AgentKind: Date] = [:]
-    @Published private(set) var lastUpdated: Date?
+    @Published private(set) var lastHistorySuccess: [AgentKind: Date] = [:]
+
+    // The shared header is only as current as the oldest visible plan.
+    var lastUpdated: Date? {
+        let active = activeAgentsProvider()
+        guard active.allSatisfy({ snapshots[$0]?.windows.isEmpty == false }) else { return nil }
+        return active.compactMap { lastSuccess[$0] }.min()
+    }
+
+    var refreshLabel: String {
+        let active = activeAgentsProvider().compactMap { snapshots[$0] }
+        if active.contains(where: { $0.windows.isEmpty }) {
+            if isRefreshing { return "Checking plan limits…" }
+            if lastRefreshAttemptedAt == nil { return "Not updated yet" }
+            return active.allSatisfy { $0.windows.isEmpty } ? "Plan limits unavailable" : "Some limits unavailable"
+        }
+        return UsageWindowFormatter.lastUpdatedText(lastUpdated)
+    }
     @Published private(set) var lastRefreshAttemptedAt: Date?
     @Published private(set) var isRefreshing = false
     var refreshInterval: TimeInterval { visible ? 60 : 300 }
 
     private let probes: [AgentKind: any UsageProbing]
     private let activeAgentsProvider: @MainActor () -> [AgentKind]
-    private var lastPlanSuccess: [AgentKind: Date] = [:]
     private var pollingEnabled = false
     private(set) var sleeping = false
 
@@ -68,6 +84,11 @@ final class UsageStore: ObservableObject {
         UsageAvailabilityClassifier.status(for: snapshot(for: agent))
     }
 
+    private enum Reading: Sendable {
+        case plan(AgentKind, AgentUsageSnapshot)
+        case history(AgentKind, TokenHistory?)
+    }
+
     /// Manual checks retry the client and bypass stale readings.
     func refresh(
         trigger: RefreshTrigger = .automatic,
@@ -88,55 +109,30 @@ final class UsageStore: ObservableObject {
         let agents = (requestedAgents ?? activeAgents).filter(activeSet.contains)
         refreshingAgents = Set(agents)
         let manual = trigger == .manual
-        let previous = snapshots
-
-        if manual {
-            // Keep showing the current numbers while the fetch runs — blanking
-            // to a loading placeholder mid-refresh makes the dropdown collapse
-            // and re-expand. The merge below still replaces them wholesale.
-            for agent in agents {
-                preservedFailureCounts[agent] = 0
-            }
+        if manual, agents.contains(where: { probes[$0] is any HistoryProviding }) {
+            await ProcessRunner.rediscover()
         }
-
-        await withTaskGroup(of: (AgentKind, AgentUsageSnapshot).self) { group in
+        await withTaskGroup(of: Reading.self) { group in
             for agent in agents {
                 guard let probe = probes[agent] else { continue }
-                if let progressive = probe as? any PlanReportingProbe, previous[agent]?.tokenHistory == nil {
-                    group.addTask { [weak self] in
-                        let snapshot = await progressive.fetch(trigger: trigger) { [weak self] plan in
-                            await self?.publishPlan(plan)
-                        }
-                        return (agent, snapshot)
-                    }
-                } else {
-                    group.addTask { (agent, await probe.fetch(trigger: trigger)) }
+                if let history = probe as? any HistoryProviding {
+                    snapshots[agent]?.scanningHistory = true
+                    group.addTask { .history(agent, await history.fetchHistory()) }
                 }
+                group.addTask { .plan(agent, await probe.fetch(trigger: trigger)) }
             }
 
-            // Publish each provider independently so a slow client
-            // cannot hide a successful response from the other provider.
-            for await (agent, current) in group {
-                guard activeAgentsProvider().contains(agent) else { continue }
-                let now = Date()
-                let recent = lastPlanSuccess[agent].map { now.timeIntervalSince($0) < 900 } ?? false
-                let result = UsageSnapshotMerger.merge(
-                    previous: previous[agent] ?? .loading(agent),
-                    current: current,
-                    preservedFailureCount: preservedFailureCounts[agent, default: 0],
-                    shouldPreservePrevious: recent && !manual
-                )
-                if result.preservedPrevious {
-                    preservedFailureCounts[agent, default: 0] += 1
-                } else {
-                    preservedFailureCounts[agent] = 0
+            for await reading in group {
+                switch reading {
+                case let .history(agent, history):
+                    snapshots[agent]?.scanningHistory = false
+                    guard activeAgentsProvider().contains(agent) else { continue }
+                    snapshots[agent]?.tokenHistory = history
+                    if let history, !history.incomplete { lastHistorySuccess[agent] = Date() }
+                case let .plan(agent, current):
+                    guard activeAgentsProvider().contains(agent) else { continue }
+                    publishPlan(current, for: agent, manual: manual)
                 }
-                if result.hasFreshUsageData { lastPlanSuccess[agent] = now }
-                if result.hasFreshUsageData || current.tokenHistory != nil {
-                    lastSuccess[agent] = now
-                    lastUpdated = now
-                }
-                if snapshots[agent] != result.snapshot { snapshots[agent] = result.snapshot }
             }
         }
         lastRefreshAttemptedAt = Date()
@@ -153,11 +149,23 @@ final class UsageStore: ObservableObject {
         }
     }
 
-    private func publishPlan(_ plan: AgentUsageSnapshot) {
-        guard activeAgentsProvider().contains(plan.agent), !plan.windows.isEmpty else { return }
-        var interim = plan
-        interim.scanningHistory = true
-        snapshots[plan.agent] = interim
+    private func publishPlan(_ current: AgentUsageSnapshot, for agent: AgentKind, manual: Bool) {
+        let now = Date()
+        let previous = snapshot(for: agent)
+        let recent = lastSuccess[agent].map { now.timeIntervalSince($0) < 900 } ?? false
+        let result = UsageSnapshotMerger.merge(
+            previous: previous, current: current,
+            preservedFailureCount: manual ? 0 : preservedFailureCounts[agent, default: 0],
+            shouldPreservePrevious: recent && !manual
+        )
+        preservedFailureCounts[agent] = result.preservedPrevious ? preservedFailureCounts[agent, default: 0] + 1 : 0
+        if result.hasFreshUsageData { lastSuccess[agent] = current.measuredAt ?? now }
+        var plan = result.snapshot
+        if probes[agent] is any HistoryProviding {
+            plan.tokenHistory = previous.tokenHistory
+            plan.scanningHistory = previous.scanningHistory
+        }
+        if previous != plan { snapshots[agent] = plan }
     }
 
     @Published private var visible = false

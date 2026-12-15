@@ -68,3 +68,31 @@ enum ClaudeUsageFixtures {
         return abs(left.timeIntervalSince(right)) < 0.002
     }
 }
+
+extension ClaudeUsageFixtures {
+    // Exercise executable discovery, stdin, response parsing and fallback
+    // without consulting an installed client or account.
+    static func competingClients(signedOut: Bool) async throws -> (Int, AgentUsageSnapshot) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dirs = ["older", "alias", "current"].map { root.appendingPathComponent($0) }
+        for dir in dirs { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+        let executables = dirs.map { $0.appendingPathComponent("client") }
+        let initReply = signedOut
+            ? #"{"type":"control_response","response":{"request_id":"init","response":{"account":{"tokenSource":"none"}}}}"#
+            : #"{"type":"control_response","response":{"request_id":"init","response":{"claude_code_version":"1.0.0"}}}"#
+        let unsupported = #"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"Unsupported control request subtype: get_usage"}}"#
+        let current = """
+        {"type":"control_response","response":{"request_id":"init","response":{"claude_code_version":"2.4.6"}}}
+        {"type":"control_response","response":{"request_id":"limits","subtype":"success","response":{"rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":12}}}}}
+        """
+        for (file, reply) in [(executables[0], initReply + "\n" + unsupported), (executables[2], current)] {
+            let script = "#!/bin/sh\ncat >/dev/null\ncat <<'REPLY'\n" + reply + "\nREPLY\n"
+            try Data(script.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        try FileManager.default.createSymbolicLink(at: executables[1], withDestinationURL: executables[0])
+        let candidates = ProcessRunner.installations("client", directories: dirs.map(\.path))
+        return (candidates.count, await ClaudeAccountUsage.cli(plan: nil, candidates: candidates))
+    }
+}
