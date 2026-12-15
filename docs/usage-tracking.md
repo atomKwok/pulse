@@ -28,8 +28,8 @@ when recovering from a failed refresh.
 ## Local token usage
 
 The **Usage** dashboard combines enabled clients. Choose Both or one client
-and select Today, Yesterday, 7D, 30D or 13W. The longer periods include today
-and the preceding six, 29 or 90 local calendar dates. The dashboard remembers
+and select Today, Yesterday, 7D, 30D or 90D. The longer periods include today
+and the preceding six, 29 or 89 local calendar dates. The dashboard remembers
 the selection. These filters never hide the clients’ plan limits or sessions.
 
 Click **API value** or **Tokens** to switch the chart and rankings. The trend
@@ -39,7 +39,7 @@ total for exact input and output counts. Models and projects list the top three
 for the current measure. Project groups use the working folder's final name,
 so equally named folders are combined.
 
-The activity grid always covers 13 weeks, or 91 local calendar days including
+The activity grid always covers 90 local calendar days including
 today. Each square represents one day. Dates outside the selection are dimmed.
 Active days require recorded tokens. Busiest day follows the selected
 measure. Daily average includes days with zero activity.
