@@ -14,7 +14,7 @@ struct AgentStatusRow: View {
         switch snapshot.state {
         case .working: return .mint
         case .waiting: return .orange
-        case .idle: return .secondary
+        case .idle, .unknown: return .secondary
         }
     }
 

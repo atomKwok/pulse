@@ -11,6 +11,7 @@ struct AgentStatusPanel: View {
     var openSettings: () -> Void
     var resize: () -> Void
     var dismiss: () -> Void
+    var refreshAll: () -> Void
 
     // Keep disclosures stable when ViewThatFits switches to its scrolling layout.
     @State private var sessionsOpen: [AgentKind: Bool] = [:]
@@ -113,7 +114,7 @@ struct AgentStatusPanel: View {
             Spacer()
 
             Button {
-                Task { await usageStore.refresh(trigger: .manual) }
+                refreshAll()
             } label: {
                 // Fixed footprint so swapping between the icon and the spinner
                 // can't nudge the header (and thus the dropdown) size.
@@ -129,7 +130,7 @@ struct AgentStatusPanel: View {
             }
             .buttonStyle(.plain)
             .disabled(usageStore.isRefreshing)
-            .help("Refresh usage")
+            .help("Refresh activity and usage")
         }
     }
 }

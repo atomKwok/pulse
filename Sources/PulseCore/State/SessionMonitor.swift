@@ -4,15 +4,13 @@ import SQLite3
 /// Only session metadata crosses into the UI. The actor serializes reads,
 /// including fallback reads on versions without the history index.
 actor SessionMonitor {
-    private let reader = RolloutReader()
+    private var reader = RolloutReader()
     private let locations: SessionLocations
     private var index: SessionIndex?
     private var discoverAfter = Date.distantPast
     private var previousStamp: [Date?] = []
     private var logPaths: [String] = []
-    private var namesFile: URL { locations.codex.appendingPathComponent("session_index.jsonl") }
-    private var namesStamp: Date?
-    private var threadNames: [String: String] = [:]
+    private var labels: SessionLabels
     private var lastScan = Date.distantPast
     private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
     private var writerChecks: [String: (turn: String?, checked: Date, owner: pid_t?)] = [:]
@@ -22,6 +20,7 @@ actor SessionMonitor {
 
     init(locations: SessionLocations = SessionLocations()) {
         self.locations = locations
+        labels = SessionLabels(root: locations.codex)
     }
 
     struct ClaudeRecord: Decodable {
@@ -41,7 +40,8 @@ actor SessionMonitor {
             switch status {
             case "busy", "working", "running": state = .working
             case "waiting", "needs_input", "waiting_for_input", "needs_attention", "blocked": state = .waiting
-            default: state = .idle
+            case "idle", "completed", "stopped": state = .idle
+            default: state = .unknown
             }
             return Session(id: sessionId, agent: .claude, project: URL(fileURLWithPath: cwd).lastPathComponent,
                            cli: entrypoint != "claude-desktop", pid: pid, state: state, projectName: projectName, sessionName: name,
@@ -67,7 +67,7 @@ actor SessionMonitor {
         paths.insert(locations.codex.path)
         paths.formUnion(index?.paths ?? [])
         paths.formUnion(logPaths)
-        paths.insert(namesFile.path)
+        paths.insert(labels.file.path)
         if previousStamp.isEmpty {
             for folder in Self.logFolders(root: locations.codex, now: Date()) {
                 paths.insert(folder.path)
@@ -96,9 +96,17 @@ actor SessionMonitor {
         for file in files where file.pathExtension == "json" {
             guard let fileInfo = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]),
                   fileInfo.isRegularFile == true, let bytes = fileInfo.fileSize, bytes <= 1_048_576,
-                  let date = fileInfo.contentModificationDate else { continue }
-            if records[file]?.date != date, let data = try? Data(contentsOf: file),
-               let record = try? JSONDecoder().decode(ClaudeRecord.self, from: data) {
+                  let date = fileInfo.contentModificationDate else {
+                disconnected.insert(.claude)
+                continue
+            }
+            if records[file]?.date != date {
+                guard let data = try? Data(contentsOf: file),
+                      let record = try? JSONDecoder().decode(ClaudeRecord.self, from: data) else {
+                    records[file] = nil
+                    disconnected.insert(.claude)
+                    continue
+                }
                 records[file] = (date, record)
             }
             guard let record = records[file]?.record else { continue }
@@ -112,9 +120,18 @@ actor SessionMonitor {
         return sessions
     }
 
+    func invalidateCaches() {
+        records.removeAll()
+        labels = SessionLabels(root: locations.codex)
+        reader = RolloutReader()
+        writerChecks.removeAll()
+        previousStamp = []
+        index = nil
+    }
+
     func codex(now: Date = Date(), force: Bool = false) -> [Session]? {
         let root = locations.codex
-        if index == nil || now >= discoverAfter || (force && !indexedSource) {
+        if index?.history == nil || now >= discoverAfter || force {
             let found = SessionIndex.discover(in: root)
             if found != index { previousStamp = [] }
             index = found
@@ -124,7 +141,7 @@ actor SessionMonitor {
             func modified(_ path: String) -> Date? {
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
-            let databaseStamp = (index.paths + [namesFile.path]).map(modified)
+            let databaseStamp = (index.paths + [labels.file.path]).map(modified)
             let stamp = databaseStamp + logPaths.map(modified)
             guard force || stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
             var logs: [String] = []
@@ -138,62 +155,27 @@ actor SessionMonitor {
                 let result = rows.isEmpty ? rollouts(root: root, now: now) : rows
                 indexedSource = !rows.isEmpty || result.isEmpty
                 disconnected.remove(.codex)
-                return reconcile(named(result), now: now)
+                return reconcile(labels.named(result), now: now)
             }
-            if !previousStamp.isEmpty && now.timeIntervalSince(lastScan) < 60 { return nil }
             previousStamp = []
         }
         indexedSource = false
+        logPaths.removeAll()
         let rows = rollouts(root: root, now: now)
         if rows.isEmpty { disconnected.insert(.codex) } else { disconnected.remove(.codex) }
-        return reconcile(named(rows), now: now)
-    }
-
-    // Log headers often predate the first thread name. The separate name
-    // index remains available during history rebuilds and database contention.
-    private func named(_ rows: [Session]) -> [Session] {
-        guard rows.contains(where: { $0.displayName == nil }),
-              let attrs = try? namesFile.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
-              attrs.isRegularFile == true, attrs.isSymbolicLink != true,
-              let stamp = attrs.contentModificationDate else { return rows }
-        if stamp != namesStamp {
-            struct Record: Decodable {
-                let id: String
-                let thread_name: String
-            }
-            guard let file = try? FileHandle(forReadingFrom: namesFile) else { return rows }
-            defer { try? file.close() }
-            let limit = 4 * 1024 * 1024
-            guard let end = try? file.seekToEnd(),
-                  (try? file.seek(toOffset: end > limit ? end - UInt64(limit) : 0)) != nil,
-                  let data = try? file.read(upToCount: limit) else { return rows }
-            let decoder = JSONDecoder()
-            var names: [String: String] = [:]
-            for line in data.split(separator: 10) {
-                guard let record = try? decoder.decode(Record.self, from: line) else { continue }
-                names[record.id] = record.thread_name
-            }
-            threadNames = names
-            namesStamp = stamp
-        }
-        return rows.map { row in
-            guard row.displayName == nil, let name = threadNames[row.id] else { return row }
-            var result = row
-            result.sessionName = name
-            return result
-        }
+        return reconcile(labels.named(rows, catalog: index?.catalog), now: now)
     }
 
     // A historic in-progress row alone is not proof of a live turn. Where the
     // client provides writer files, require two negative checks separated by
     // a grace period. Never time out a quiet but live writer.
     func reconcile(_ sessions: [Session], now: Date) -> [Session] {
-        let active = Set(sessions.filter { $0.state != .idle }.map(\.id))
+        let active = Set(sessions.filter { $0.state == .working || $0.state == .waiting }.map(\.id))
         writerChecks = writerChecks.filter { active.contains($0.key) }
         missingWriters = missingWriters.filter { active.contains($0.key) }
         return sessions.compactMap { input in
             var session = input
-            guard input.state != .idle, UUID(uuidString: input.id) != nil else { return session }
+            guard active.contains(input.id), UUID(uuidString: input.id) != nil else { return session }
             let lock = locations.codex.appendingPathComponent("thread-writer-locks/\(input.id).lock")
             if writerChecks[input.id]?.turn != input.turn {
                 writerChecks[input.id] = nil
@@ -228,7 +210,7 @@ actor SessionMonitor {
         guard let index = index ?? SessionIndex.discover(in: root) else { return nil }
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(index.history.path, &db,
+        guard let history = index.history, sqlite3_open_v2(history.path, &db,
                               SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return nil }
         sqlite3_busy_timeout(db, 150)
         var attach: OpaquePointer?
@@ -250,28 +232,18 @@ actor SessionMonitor {
             defer { sqlite3_finalize(probe) }
             return sqlite3_prepare_v2(db, query, -1, &probe, nil) == SQLITE_OK
         }
-        let name = supports("SELECT name FROM catalog.threads") ? "t.name" : "NULL"
-        let hasProjects = supports("SELECT p.name FROM catalog.projects p JOIN catalog.threads t ON t.project_id=p.id")
-        // The catalog can contain a named project chat before a first turn
-        // exists. Join from threads and resolve unassigned roots by exact path.
-        let hasRoots = supports("SELECT r.path, p.name FROM catalog.project_roots r JOIN catalog.projects p ON p.id=r.project_id")
-        let explicit = hasProjects ? "NULLIF(p.name, '')" : "NULL"
-        let inferred = hasRoots ? """
-            (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(project.name) END
-             FROM catalog.project_roots root JOIN catalog.projects project ON project.id=root.project_id
-             WHERE root.path=t.cwd)
-            """ : "NULL"
+        let labels = CatalogLabels(schema: "catalog", supports: supports)
         let created = supports("SELECT created_at FROM catalog.threads") ? "t.created_at" : "0"
         let updated = supports("SELECT updated_at FROM catalog.threads") ? "t.updated_at" : created
         let sql = """
         SELECT t.id, t.cwd, t.source, u.status, u.turn_id,
                MAX(COALESCE(u.completed_at, u.started_at, 0), COALESCE(\(created), 0),
                    COALESCE(\(updated), 0)) AS activity, t.rollout_path,
-               COALESCE(\(explicit), \(inferred)), \(name), COALESCE(u.completed_at, u.started_at, 0)
+               \(labels.project), \(labels.name), COALESCE(u.completed_at, u.started_at, 0)
         FROM catalog.threads t
         LEFT JOIN thread_turns u ON t.id=u.thread_id
           AND u.rollout_ordinal=(SELECT MAX(v.rollout_ordinal) FROM thread_turns v WHERE v.thread_id=t.id)
-        \(hasProjects ? "LEFT JOIN catalog.projects p ON p.id=t.project_id" : "")
+        \(labels.join)
         WHERE t.archived=0 AND t.source IN ('cli','vscode','exec')
           AND activity >= ?
         ORDER BY activity DESC, t.id DESC
@@ -290,11 +262,19 @@ actor SessionMonitor {
             case SQLITE_ROW:
                 guard seen.insert(text(0)).inserted else { continue }
                 let status = text(3)
-                let busy = status == "inProgress" || status == "waiting"
+                let state: AgentState
+                switch status {
+                case "inProgress": state = .working
+                case "waiting": state = .waiting
+                case "completed", "interrupted", "failed", "aborted": state = .idle
+                case "" where sqlite3_column_type(statement, 4) == SQLITE_NULL: state = .idle
+                default: state = .unknown
+                }
+                let busy = state == .working || state == .waiting
                 let turn = sqlite3_column_type(statement, 4) == SQLITE_NULL ? nil : text(4)
                 var session = Session(
                     id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
-                    cli: text(2) != "vscode", state: status == "waiting" ? .waiting : busy ? .working : .idle,
+                    cli: text(2) != "vscode", state: state,
                     turn: turn, interrupted: turn != nil && status != "completed",
                     projectName: text(7), sessionName: text(8), lastActivity: sqlite3_column_double(statement, 5)
                 )
@@ -306,7 +286,7 @@ actor SessionMonitor {
                         // A resumed thread can switch logs while history still describes
                         // the interrupted turn. Catalog edits are not turn timestamps.
                         let indexedTime = sqlite3_column_double(statement, 9)
-                        let endedCurrent = busy && event.state == .idle && event.turn == turn
+                        let endedCurrent = (state == .unknown || (busy && event.state == .idle)) && event.turn == turn
                         if let id = event.turn, let time = event.time,
                            endedCurrent ? time >= indexedTime : (id != turn && time > indexedTime) {
                             session.turn = id

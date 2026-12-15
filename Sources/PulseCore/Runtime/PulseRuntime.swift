@@ -14,6 +14,7 @@ final class PulseRuntime: NSObject, ObservableObject {
     private(set) lazy var notifications = AgentNotificationService(preferences: notificationPreferences)
     private weak var sessionChanges: SessionChanges?
     private var forceScan = false
+    private var rediscover = false
     private var monitoring: Task<Void, Never>?
 
     #if PANEL_PROBE
@@ -56,6 +57,13 @@ final class PulseRuntime: NSObject, ObservableObject {
         sessionChanges?.requestScan()
     }
 
+    func refreshAll() {
+        rediscover = true
+        forceScan = true
+        sessionChanges?.requestScan()
+        Task { await usageStore.refresh(trigger: .manual) }
+    }
+
     private func startMonitoring() {
         monitoring?.cancel()
         let agents = Set(activeAgentSettings.activeAgents)
@@ -69,11 +77,19 @@ final class PulseRuntime: NSObject, ObservableObject {
                 guard !Task.isCancelled else { return }
                 let force = self?.forceScan == true
                 self?.forceScan = false
-                if agents.contains(.claude) { self?.update(.claude, await monitor.claude()) }
-                if agents.contains(.codex), let codex = await monitor.codex(force: force) { self?.update(.codex, codex) }
+                if self?.rediscover == true {
+                    self?.rediscover = false
+                    await monitor.invalidateCaches()
+                }
+                var readings: [AgentKind: [Session]] = [:]
+                if agents.contains(.claude) { readings[.claude] = await monitor.claude() }
+                if agents.contains(.codex) { readings[.codex] = await monitor.codex(force: force) }
                 let health = await monitor.health(for: agents)
                 guard !Task.isCancelled else { return }
                 self?.health.update(health)
+                for (agent, sessions) in readings {
+                    self?.update(agent, sessions, available: health[agent] != .unavailable)
+                }
                 changes.watch(await monitor.watchedPaths(for: agents))
                 try? await Task.sleep(for: .milliseconds(180))
             }
@@ -85,10 +101,10 @@ final class PulseRuntime: NSObject, ObservableObject {
         monitoring?.cancel()
     }
 
-    private func update(_ agent: AgentKind, _ sessions: [Session]) {
+    private func update(_ agent: AgentKind, _ sessions: [Session], available: Bool) {
         guard !Task.isCancelled else { return }
         notifications.keep(sessions, for: agent)
-        store.update(agent, sessions: sessions) { session, notice in
+        store.update(agent, sessions: sessions, available: available) { session, notice in
             if activeAgentSettings.isActive(agent) { notifications.send(session, notice) }
         }
     }

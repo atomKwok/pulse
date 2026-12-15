@@ -199,3 +199,28 @@ import Testing
         #expect(ActivityFixtures.displayChecks())
     }
 }
+
+@Suite struct ActivityReliabilityTests {
+    @Test func catalogNamesSurviveLockedHistory() async throws {
+        let (label, state, restored) = try await ActivityFixtures.lockedHistory()
+        #expect(label == "Snowcap")
+        #expect(state == .working)
+        #expect(restored)
+    }
+
+    @MainActor @Test func unreadableSourcesDoNotImplyIdleOrReplayAlerts() throws {
+        let store = AgentStatusStore()
+        let working = try ActivityFixtures.claude("working")
+        #expect(store.snapshots[.claude]?.state == .unknown)
+        store.update(.claude, sessions: [working]) { _, _ in Issue.record("Startup alert") }
+        store.update(.claude, sessions: [], available: false) { _, _ in Issue.record("Outage alert") }
+        #expect(store.snapshots[.claude]?.state == .unknown)
+        store.update(.claude, sessions: [working]) { _, _ in Issue.record("Replayed work") }
+        #expect(store.snapshots[.claude]?.state == .working)
+        store.update(.claude, sessions: []) { _, _ in }
+        #expect(store.snapshots[.claude]?.state == .idle)
+        #expect(try ActivityFixtures.claude("future-status").state == .unknown)
+        #expect(AgentState.aggregate([.idle, .unknown]) == .unknown)
+        #expect(AgentState.aggregate([.unknown, .working]) == .working)
+    }
+}

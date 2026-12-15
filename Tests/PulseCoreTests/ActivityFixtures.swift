@@ -219,7 +219,7 @@ extension ActivityFixtures {
         await usage.refresh()
         let panel = AgentStatusPanel(store: store, usageStore: usage,
             appearance: AppearanceSettings(defaults: defaults), activeAgentSettings: ActiveAgentSettings(defaults: defaults),
-            appLauncher: AgentAppLauncher(), openSettings: {}, resize: {}, dismiss: {})
+            appLauncher: AgentAppLauncher(), openSettings: {}, resize: {}, dismiss: {}, refreshAll: {})
         let dark = ProcessInfo.processInfo.environment["PULSE_DARK"] != nil
         let renderer = ImageRenderer(content: panel.background(dark ? Color(white: 0.115) : Color.white)
             .environment(\.colorScheme, dark ? .dark : .light))
@@ -330,5 +330,31 @@ extension ActivityFixtures {
             guard screen.contains(moved) else { return false }
         }
         return true
+    }
+}
+
+extension ActivityFixtures {
+    static func lockedHistory() async throws -> (String?, AgentState?, Bool) {
+        let root = try makeIndex(named: true, newChats: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = """
+        {"payload":{"id":"two","cwd":"/tmp/Repo","source":"vscode"}}
+        {"payload":{"type":"task_started","turn_id":"live"}}
+        """
+        try Data(log.utf8).write(to: folder.appendingPathComponent("log.jsonl"))
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        _ = await monitor.codex(now: now)
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard sqlite3_open(root.appendingPathComponent("thread_history_10.sqlite").path, &db) == SQLITE_OK,
+              sqlite3_exec(db, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileReadUnknown) }
+        let fallback = await monitor.codex(now: now, force: true)
+        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+        await monitor.invalidateCaches()
+        let restored = await monitor.codex(now: now, force: true)
+        return (fallback?.first?.displayName, fallback?.first?.state, restored?.count == 2)
     }
 }

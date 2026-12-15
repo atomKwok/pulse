@@ -22,10 +22,10 @@ struct SessionLocations: Sendable {
 }
 
 struct SessionIndex: Sendable, Equatable {
-    let history: URL
+    let history: URL?
     let catalog: URL
 
-    var paths: [String] { [history, catalog].flatMap { [$0.path, $0.path + "-wal"] } }
+    var paths: [String] { [history, catalog].compactMap { $0 }.flatMap { [$0.path, $0.path + "-wal"] } }
 
     static func discover(in root: URL) -> Self? {
         guard let entries = try? FileManager.default.contentsOfDirectory(at: root,
@@ -51,8 +51,8 @@ struct SessionIndex: Sendable, Equatable {
             }
             return nil
         }
-        guard let history = compatible("thread_history_", "thread_id, status, turn_id, started_at, completed_at, rollout_ordinal FROM thread_turns"),
-              let catalog = compatible("state_", "id, cwd, source, archived, rollout_path FROM threads") else { return nil }
+        let history = compatible("thread_history_", "thread_id, status, turn_id, started_at, completed_at, rollout_ordinal FROM thread_turns")
+        guard let catalog = compatible("state_", "id, cwd, source, archived, rollout_path FROM threads") else { return nil }
         return SessionIndex(history: history, catalog: catalog)
     }
 }

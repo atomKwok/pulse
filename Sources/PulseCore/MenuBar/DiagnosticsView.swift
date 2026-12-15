@@ -5,6 +5,7 @@ struct DiagnosticsView: View {
     @ObservedObject var usage: UsageStore
     let agents: [AgentKind]
     let permission: String
+    let refreshAll: () -> Void
     @State private var copied = false
 
     private func section(_ agent: AgentKind) -> String {
@@ -22,9 +23,9 @@ struct DiagnosticsView: View {
                 NSPasteboard.general.clearContents()
                 copied = NSPasteboard.general.setString(report.joined(separator: "\n\n"), forType: .string)
             }
-            Button("Refresh usage") {
+            Button("Refresh activity and usage") {
                 copied = false
-                Task { await usage.refresh(trigger: .manual) }
+                refreshAll()
             }.disabled(usage.isRefreshing)
         }
         Text("The report includes the version and status shown here. It omits project names, paths and account details.")

@@ -1,6 +1,7 @@
 import Foundation
 
 enum AgentState: String, Sendable {
+    case unknown = "Unknown"
     case idle = "Idle"
     case working = "Working"
     case waiting = "Needs attention"
@@ -8,7 +9,8 @@ enum AgentState: String, Sendable {
 
     static func aggregate(_ states: [Self]) -> Self {
         if states.contains(.waiting) { return .waiting }
-        return states.contains(.working) ? .working : .idle
+        if states.contains(.working) { return .working }
+        return states.contains(.unknown) ? .unknown : .idle
     }
 }
 
@@ -40,5 +42,9 @@ struct AgentStatusSnapshot: Identifiable, Equatable {
     var agent: AgentKind
     var id: AgentKind { agent }
     var sessions: [Session]
-    var state: AgentState { .aggregate(sessions.map(\.state)) }
+    var available = true
+    var state: AgentState {
+        let result = AgentState.aggregate(sessions.map(\.state))
+        return !available && result == .idle ? .unknown : result
+    }
 }
