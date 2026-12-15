@@ -1,4 +1,9 @@
-# Agent Pulse
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/pulse-lockup-dark.svg">
+    <img src="docs/brand/pulse-lockup.svg" alt="Pulse" width="280">
+  </picture>
+</h1>
 
 Agent Pulse is a macOS menu bar utility that shows both the **live work status**
 and the **current usage** of local AI coding agents such as Claude Code and
