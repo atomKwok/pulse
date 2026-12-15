@@ -98,3 +98,12 @@ import Testing
         #expect(cache.match(changed) == nil)
     }
 }
+
+@Suite struct ClientSignOutTests {
+    @Test func explicitSignOutStopsDesktopFallback() throws {
+        let response = #"{"type":"control_response","response":{"request_id":"init","response":{"account":{"tokenSource":"none"}}}}"#
+        let snapshot = try #require(ClaudeAccountUsage.clientReading(response, plan: nil))
+        #expect(UsageAvailabilityClassifier.status(for: snapshot).availability == .notLoggedIn)
+        #expect(ClaudeAccountUsage.clientReading("unavailable", plan: nil) == nil)
+    }
+}

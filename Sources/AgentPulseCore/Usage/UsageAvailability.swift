@@ -53,6 +53,9 @@ enum UsageAvailabilityClassifier {
             || normalized.contains("credentials could not be read") {
             return AgentUsageStatus(agent: agent, availability: .missingAuth, message: message)
         }
+        if normalized.hasPrefix("sign in to ") {
+            return AgentUsageStatus(agent: agent, availability: .notLoggedIn, message: message)
+        }
         if normalized.contains("keychain access denied") {
             return AgentUsageStatus(agent: agent, availability: .accessDenied, message: message)
         }

@@ -39,7 +39,7 @@ enum LocalTokenFixtures {
         return results
     }
 
-    static func historyForActiveOrganization() -> AgentUsageSnapshot? {
+    static func historyForActiveOrganization(_ org: String? = "a") -> AgentUsageSnapshot? {
         let now = Date().timeIntervalSince1970 * 1000
         let history: [String: Any] = [
             "version": 2,
@@ -49,7 +49,7 @@ enum LocalTokenFixtures {
                 ["org": "b", "t": now - 1000, "u": ["sd": 55.0]]
             ]
         ]
-        return ClaudeAccountUsage.desktop(history, org: "a", plan: "Pro")
+        return ClaudeAccountUsage.desktop(history, org: org, plan: "Pro")
     }
 }
 

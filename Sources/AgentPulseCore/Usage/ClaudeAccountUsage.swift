@@ -48,8 +48,7 @@ actor ClaudeAccountUsage: PlanReportingProbe {
                     "--setting-sources", "", "--settings", #"{"disableAllHooks":true}"#]
         guard let output = try? await ProcessRunner.run(executable: "claude", arguments: args, input: input,
             timeout: 15, currentDirectory: FileManager.default.homeDirectoryForCurrentUser) else { return nil }
-        if let reading = Self.clientReading(output, plan: plan) { return reading }
-        return nil
+        return Self.clientReading(output, plan: plan)
     }
 
     static func clientSignedOut(_ output: String) -> Bool {
@@ -64,6 +63,7 @@ actor ClaudeAccountUsage: PlanReportingProbe {
     }
 
     static func clientReading(_ output: String, plan: String?) -> AgentUsageSnapshot? {
+        if clientSignedOut(output) { return .failure(.claude, message: "Sign in to the client to see plan limits.") }
         for line in output.split(separator: "\n") {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   obj["type"] as? String == "control_response",
@@ -81,12 +81,13 @@ actor ClaudeAccountUsage: PlanReportingProbe {
     }
 
     static func desktop(_ history: [String: Any], org: String?, plan: String?) -> AgentUsageSnapshot? {
-        guard let version = history["version"] as? Int, [1, 2].contains(version),
+        guard let org, !org.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let version = history["version"] as? Int, [1, 2].contains(version),
               let samples = history["samples"] as? [[String: Any]] else { return nil }
         let now = Date().timeIntervalSince1970
         let valid = samples.filter { sample in
             guard let t = sample["t"] as? Double, (0..<1800).contains(now - t / 1000) else { return false }
-            return org == nil || sample["org"] as? String == org
+            return sample["org"] as? String == org
         }
         guard let sample = valid.max(by: { ($0["t"] as? Double ?? 0) < ($1["t"] as? Double ?? 0) }) else { return nil }
         let values = version == 1 ? sample : sample["u"] as? [String: Any] ?? [:]

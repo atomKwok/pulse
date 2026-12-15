@@ -21,6 +21,9 @@ import Testing
         let reading = LocalTokenFixtures.historyForActiveOrganization()
         #expect(reading?.weekly.usedPercentage == 30)
         #expect(reading?.source == .desktop)
+        #expect(LocalTokenFixtures.historyForActiveOrganization(nil) == nil)
+        #expect(LocalTokenFixtures.historyForActiveOrganization(" ") == nil)
+        #expect(LocalTokenFixtures.historyForActiveOrganization("different") == nil)
     }
 }
 

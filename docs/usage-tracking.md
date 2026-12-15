@@ -14,7 +14,8 @@ when recovering from a failed refresh.
 ## Where readings come from
 
 - The first integration asks the signed-in command-line client for account
-  usage. If unsupported, it can use recent desktop usage history, then local
+  usage. A confirmed sign-out stops the lookup. If unsupported, the app can
+  use recent desktop history for the matching organization, then local
   account credentials for a direct provider request. The direct fallback can
   read the CLI credentials file, Keychain, an environment token, or encrypted
   desktop state. A refreshed CLI credential may be saved to its original
