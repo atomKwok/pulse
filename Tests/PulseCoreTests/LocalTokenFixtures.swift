@@ -32,10 +32,17 @@ enum LocalTokenFixtures {
         try handle.write(contentsOf: next.prefix(42))
         results.append(await reader.history(in: [root], now: time)?.totals[.week])
         try handle.write(contentsOf: next.dropFirst(42))
+        results.append(await reader.history(in: [root], now: time)?.totals[.week])
+        try handle.write(contentsOf: Data(record("4", output: 12, daysAgo: 6).utf8))
         try handle.close()
         results.append(await reader.history(in: [root], now: time)?.totals[.week])
         results.append(await reader.history(in: [root], now: time)?.totals[.week])
         results.append(await reader.history(in: [root], now: Calendar.current.date(byAdding: .day, value: 8, to: time)!)?.totals[.week])
+        // Move the six-day-old reply outside the window, then restore it.
+        for offset in [84, 0] {
+            let now = Calendar.current.date(byAdding: .day, value: offset, to: time)!
+            results.append(await reader.history(in: [root], now: now)?.totals[.quarter])
+        }
         return results
     }
 

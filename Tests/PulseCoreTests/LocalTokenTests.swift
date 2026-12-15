@@ -4,7 +4,7 @@ import Testing
 @Suite struct LocalTokenTests {
     @Test func mergesRepliesAndHandlesIncompleteLines() async throws {
         let samples = try await LocalTokenFixtures.samples()
-        #expect(samples.map { $0?.total } == [nil, 105, 105, 214, 214, nil])
+        #expect(samples.map { $0?.total } == [nil, 105, 105, 214, 217, 217, nil, 105, 320])
         #expect(samples[1]?.cacheRead == 80)
     }
 
