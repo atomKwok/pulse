@@ -137,7 +137,7 @@ struct AgentStatusPanel: View {
 
 private struct PulseHeaderLogo: View {
     var body: some View {
-        if let image = PulseImages.appIcon() {
+        if let image = PulseImages.panelIcon {
             Image(nsImage: image)
                 .resizable()
                 // The 824-unit tile sits inside a 1024-unit app icon canvas.

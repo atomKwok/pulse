@@ -17,7 +17,7 @@ struct PulseSettingsView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 18) {
-                if let image = PulseImages.appIcon() {
+                if let image = PulseImages.panelIcon {
                     Image(nsImage: image).resizable().frame(width: 48, height: 48)
                 }
                 Text("Pulse").pulseFont(size: 20)
