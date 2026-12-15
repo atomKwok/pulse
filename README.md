@@ -57,7 +57,8 @@ without preventing local session monitoring.
 
 **Upgrading from Agent Pulse?** The app is now called Pulse and installs as
 `Pulse.app`. Quit Agent Pulse and delete `Agent Pulse.app` from Applications.
-Your settings carry over because the bundle identifier is unchanged.
+Your settings carry over because the bundle identifier is unchanged. If you
+used Launch at login, turn it on again in Pulse's Settings.
 
 **Upgrading from a hook-based installation?** Quit the old app and replace the
 whole bundle. Copying into an existing bundle with `ditto` may retain obsolete
