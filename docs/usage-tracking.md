@@ -13,13 +13,11 @@ when recovering from a failed refresh.
 
 ## Where readings come from
 
-- The first integration asks the signed-in command-line client for account
-  usage. A confirmed sign-out stops the lookup. If unsupported, the app can
-  use recent desktop history for the matching organization, then local
-  account credentials for a direct provider request. The direct fallback can
-  read the CLI credentials file, Keychain, an environment token, or encrypted
-  desktop state. A refreshed CLI credential may be saved to its original
-  record. Environment and desktop credentials are never written back.
+- The first integration asks the command-line client for account usage.
+  If that check is unsupported or unavailable, the default profile can use
+  matching desktop history less than 30 minutes old. Without either source,
+  the panel reports that plan limits are unavailable. Pulse does not
+  open Keychain, decrypt desktop credentials or refresh provider tokens.
 - The second integration asks a temporary local account server for the plan
   and limits. It identifies the common windows by duration. A recent timestamped
   log reading can supply usage during temporary failures. Older clients without
@@ -89,6 +87,6 @@ transcripts. Provider credentials are excluded from copied diagnostics.
 
 If a number looks stale, open **Settings → Diagnostics** to see the activity
 source, usage source, and last successful check. Confirm the local client is
-signed in to the intended account, then refresh. If Keychain access was denied,
-a manual check can prompt again. Avoid sharing credentials, session logs or
-configuration backups when reporting a problem.
+signed in to the intended account, then refresh. Clients handle their own
+authentication and may request system permissions independently. Avoid sharing
+credentials, session logs or configuration backups when reporting a problem.

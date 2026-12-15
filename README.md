@@ -54,10 +54,10 @@ sign-ins. It needs no custom hooks or local server.
   </picture>
 </p>
 
-Usage is fetched from your existing Claude and Codex logins with no separate
-sign-in, and Claude Desktop auth state is read-only. See
-[docs/usage-tracking.md](docs/usage-tracking.md) for the authentication sources,
-expected Keychain prompts, and privacy details.
+Plan limits come from the signed-in Claude and Codex clients or recent local
+usage history, with no separate sign-in. Pulse never reads Keychain or manages
+provider credentials. See [docs/usage-tracking.md](docs/usage-tracking.md) for
+the sources and privacy details.
 
 ## Install from source
 
@@ -79,9 +79,9 @@ open "$HOME/Applications/Pulse.app"
 ```
 
 The source build is locally signed. Open the menu bar dropdown and choose
-**Settings**. Allow notifications if you want alerts. A compatibility fallback
-may request Keychain access for usage. Denying access can limit usage readings
-without preventing local session monitoring.
+**Settings**. Allow notifications if you want alerts. Pulse does not access
+Keychain or manage provider credentials. The clients handle their own sign-ins,
+and local session monitoring works independently of plan checks.
 
 **Upgrading from Agent Pulse?** The app is now called Pulse and installs as
 `Pulse.app`. Quit Agent Pulse and delete `Agent Pulse.app` from Applications.
