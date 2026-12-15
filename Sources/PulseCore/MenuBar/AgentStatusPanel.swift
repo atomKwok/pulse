@@ -99,7 +99,7 @@ struct AgentStatusPanel: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 7) {
             PulseHeaderLogo()
 
             VStack(alignment: .leading, spacing: 2) {
@@ -137,11 +137,13 @@ struct AgentStatusPanel: View {
 
 private struct PulseHeaderLogo: View {
     var body: some View {
-        if let image = PulseImages.appIcon(size: NSSize(width: 32, height: 32)) {
+        if let image = PulseImages.appIcon() {
             Image(nsImage: image)
                 .resizable()
+                // The 824-unit tile sits inside a 1024-unit app icon canvas.
+                .frame(width: 32 * 1024 / 824.0, height: 32 * 1024 / 824.0)
                 .frame(width: 32, height: 32)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else {
             Image(systemName: "waveform.path.ecg")
                 .font(.title2)
