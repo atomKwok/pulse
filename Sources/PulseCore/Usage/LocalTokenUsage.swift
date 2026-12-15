@@ -83,6 +83,7 @@ actor LocalTokenReader {
         var size = 0
         var offset = 0
         var modified = Date.distantPast
+        var historyStart: Date
         // Keep only populated entries between scans. Hash tables are needed
         // only while merging updates or deduplicating across files.
         var readings: [Dictionary<Key, Reading>.Element] = []
@@ -149,13 +150,19 @@ actor LocalTokenReader {
         }
         let name = compressed ? file.deletingPathExtension().lastPathComponent : file.lastPathComponent
         let size = Int(info.st_size)
-        var cursor = cursors.removeValue(forKey: file) ?? Cursor(name: name, inode: info.st_ino)
-        if cursor.inode == info.st_ino, size == cursor.size, cursor.modified == modified {
+        var cursor = cursors.removeValue(forKey: file) ?? Cursor(name: name, inode: info.st_ino, historyStart: start)
+        // The history window can move even if the file has not changed.
+        // Re-read earlier records if a clock or time zone change expands it.
+        if start >= cursor.historyStart, cursor.inode == info.st_ino, size == cursor.size, cursor.modified == modified {
+            if start > cursor.historyStart {
+                cursor.readings = cursor.readings.filter { $0.value.date >= start }
+                cursor.historyStart = start
+            }
             cursors[file] = cursor
             return
         }
-        if compressed || cursor.inode != info.st_ino || size <= cursor.size {
-            cursor = Cursor(name: name, inode: info.st_ino)
+        if start < cursor.historyStart || compressed || cursor.inode != info.st_ino || size <= cursor.size {
+            cursor = Cursor(name: name, inode: info.st_ino, historyStart: start)
         }
         guard let handle = try? FileHandle(forReadingFrom: file) else { return }
         defer { try? handle.close() }
@@ -195,6 +202,7 @@ actor LocalTokenReader {
         }
         if Task.isCancelled { return }
         if !skipLongLine && !buffer.isEmpty { parse(buffer, into: &cursor, readings: &readings, start: start) }
+        cursor.historyStart = start
         cursor.readings = Array(readings)
         cursor.size = size
         cursor.modified = modified
