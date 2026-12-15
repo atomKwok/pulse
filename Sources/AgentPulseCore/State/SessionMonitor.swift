@@ -27,6 +27,7 @@ actor SessionMonitor {
         let entrypoint: String?
         let status: String?
         let startedAt: Double?
+        let updatedAt: Double?
         let kind: String?
         let projectName: String?
         let name: String?
@@ -39,7 +40,8 @@ actor SessionMonitor {
             default: state = .idle
             }
             return Session(id: sessionId, agent: .claude, project: URL(fileURLWithPath: cwd).lastPathComponent,
-                           cli: entrypoint != "claude-desktop", pid: pid, state: state, projectName: projectName, sessionName: name)
+                           cli: entrypoint != "claude-desktop", pid: pid, state: state, projectName: projectName, sessionName: name,
+                           lastActivity: (updatedAt ?? startedAt ?? 0) / 1000)
         }
     }
 
@@ -58,6 +60,7 @@ actor SessionMonitor {
             paths = metadataPaths.union([locations.claude.appendingPathComponent("sessions").path])
         }
         guard agents.contains(.codex) else { return paths }
+        paths.insert(locations.codex.path)
         paths.formUnion(index?.paths ?? [])
         if previousStamp.isEmpty {
             for folder in Self.logFolders(root: locations.codex, now: Date()) {
@@ -103,19 +106,19 @@ actor SessionMonitor {
         return sessions
     }
 
-    func codex(now: Date = Date()) -> [Session]? {
+    func codex(now: Date = Date(), force: Bool = false) -> [Session]? {
         let root = locations.codex
-        if now >= discoverAfter {
+        if index == nil || now >= discoverAfter || (force && !indexedSource) {
             let found = SessionIndex.discover(in: root)
             if found != index { previousStamp = [] }
             index = found
-            discoverAfter = now.addingTimeInterval(found == nil ? 10 : 60)
+            discoverAfter = now.addingTimeInterval(60)
         }
         if let index {
             let stamp = index.paths.map { path in
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
-            guard stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
+            guard force || stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
             if let rows = Self.indexed(root: root, now: now, index: index, reader: reader) {
                 previousStamp = rows.isEmpty ? [] : stamp
                 lastScan = now
@@ -199,19 +202,33 @@ actor SessionMonitor {
         }
         let name = supports("SELECT name FROM catalog.threads") ? "t.name" : "NULL"
         let hasProjects = supports("SELECT p.name FROM catalog.projects p JOIN catalog.threads t ON t.project_id=p.id")
+        // The catalog can contain a named project chat before a first turn
+        // exists. Join from threads and resolve unassigned roots by exact path.
+        let hasRoots = supports("SELECT r.path, p.name FROM catalog.project_roots r JOIN catalog.projects p ON p.id=r.project_id")
+        let explicit = hasProjects ? "NULLIF(p.name, '')" : "NULL"
+        let inferred = hasRoots ? """
+            (SELECT CASE WHEN COUNT(*) = 1 THEN MAX(project.name) END
+             FROM catalog.project_roots root JOIN catalog.projects project ON project.id=root.project_id
+             WHERE root.path=t.cwd)
+            """ : "NULL"
+        let created = supports("SELECT created_at FROM catalog.threads") ? "t.created_at" : "0"
+        let updated = supports("SELECT updated_at FROM catalog.threads") ? "t.updated_at" : created
         let sql = """
-        SELECT t.id, t.cwd, t.source, u.status, u.turn_id, coalesce(u.completed_at,u.started_at), t.rollout_path,
-               \(hasProjects ? "p.name" : "NULL"), \(name)
-        FROM thread_turns u JOIN catalog.threads t ON t.id=u.thread_id
+        SELECT t.id, t.cwd, t.source, u.status, u.turn_id,
+               MAX(COALESCE(u.completed_at, u.started_at, 0), COALESCE(\(created), 0),
+                   COALESCE(\(updated), 0)) AS activity, t.rollout_path,
+               COALESCE(\(explicit), \(inferred)), \(name)
+        FROM catalog.threads t
+        LEFT JOIN thread_turns u ON t.id=u.thread_id
+          AND u.rollout_ordinal=(SELECT MAX(v.rollout_ordinal) FROM thread_turns v WHERE v.thread_id=t.id)
         \(hasProjects ? "LEFT JOIN catalog.projects p ON p.id=t.project_id" : "")
         WHERE t.archived=0 AND t.source IN ('cli','vscode','exec')
-          AND (u.started_at >= ? OR u.completed_at >= ?)
-        ORDER BY u.started_at DESC, u.rollout_ordinal DESC
+          AND activity >= ?
+        ORDER BY activity DESC, t.id DESC
         """
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return nil }
         let cutoff = Int64(now.timeIntervalSince1970) - 86400
         sqlite3_bind_int64(statement, 1, cutoff)
-        sqlite3_bind_int64(statement, 2, cutoff)
         func text(_ index: Int32) -> String {
             sqlite3_column_text(statement, index).map { String(cString: $0) } ?? ""
         }
@@ -224,11 +241,13 @@ actor SessionMonitor {
                 guard seen.insert(text(0)).inserted else { continue }
                 let status = text(3)
                 let busy = status == "inProgress" || status == "waiting"
-                guard busy || now.timeIntervalSince1970 - Double(sqlite3_column_int64(statement, 5)) < 3600
-                        || sessions.count < 6 else { continue }
-                var session = Session(id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
-                                      cli: text(2) != "vscode", state: status == "waiting" ? .waiting : busy ? .working : .idle, turn: text(4),
-                                      interrupted: status != "completed", projectName: text(7), sessionName: text(8))
+                let turn = sqlite3_column_type(statement, 4) == SQLITE_NULL ? nil : text(4)
+                var session = Session(
+                    id: text(0), agent: .codex, project: URL(fileURLWithPath: text(1)).lastPathComponent,
+                    cli: text(2) != "vscode", state: status == "waiting" ? .waiting : busy ? .working : .idle,
+                    turn: turn, interrupted: turn != nil && status != "completed",
+                    projectName: text(7), sessionName: text(8), lastActivity: sqlite3_column_double(statement, 5)
+                )
                 let path = text(6)
                 if busy, path.hasPrefix(root.appendingPathComponent("sessions").path + "/"),
                    let state = reader.latest(URL(fileURLWithPath: path)), state.state == .waiting,

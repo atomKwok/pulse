@@ -12,6 +12,8 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
     let notificationPreferences = NotificationPreferences()
     let appLauncher = AgentAppLauncher()
     private(set) lazy var notifications = AgentNotificationService(preferences: notificationPreferences)
+    private weak var sessionChanges: SessionChanges?
+    private var forceScan = false
     private var monitoring: Task<Void, Never>?
 
     #if PANEL_PROBE
@@ -23,6 +25,9 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
     #endif
 
     override init() {
+        if UserDefaults.standard.string(forKey: "usage.period") == "13W" {
+            UserDefaults.standard.set(TokenPeriod.quarter.rawValue, forKey: "usage.period")
+        }
         let selection = ActiveAgentSettings()
         activeAgentSettings = selection
         usageStore = UsageStore(activeAgentsProvider: { selection.activeAgents })
@@ -45,6 +50,12 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
         usageStore.setSleeping(false)
     }
 
+    func panelDidOpen() {
+        usageStore.setVisible(true)
+        forceScan = true
+        sessionChanges?.requestScan()
+    }
+
     private func startMonitoring() {
         monitoring?.cancel()
         let agents = Set(activeAgentSettings.activeAgents)
@@ -53,10 +64,13 @@ final class AgentPulseRuntime: NSObject, ObservableObject {
         let monitor = SessionMonitor()
         monitoring = Task { [weak self] in
             let changes = SessionChanges()
+            self?.sessionChanges = changes
             for await _ in changes.events {
                 guard !Task.isCancelled else { return }
+                let force = self?.forceScan == true
+                self?.forceScan = false
                 if agents.contains(.claude) { self?.update(.claude, await monitor.claude()) }
-                if agents.contains(.codex), let codex = await monitor.codex() { self?.update(.codex, codex) }
+                if agents.contains(.codex), let codex = await monitor.codex(force: force) { self?.update(.codex, codex) }
                 let health = await monitor.health(for: agents)
                 guard !Task.isCancelled else { return }
                 self?.health.update(health)

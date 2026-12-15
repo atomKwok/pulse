@@ -4,10 +4,15 @@ import SwiftUI
 @testable import AgentPulseCore
 
 enum ActivityFixtures {
-    static func indexed(named: Bool = false) throws -> [Session]? {
+    static func indexed(named: Bool = false, newChats: Bool = false) throws -> [Session]? {
+        let folder = try makeIndex(named: named, newChats: newChats)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return SessionMonitor.indexed(root: folder, now: Date())
+    }
+
+    private static func makeIndex(named: Bool, newChats: Bool) throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         func create(_ name: String, _ sql: String) {
             var db: OpaquePointer?
             defer { sqlite3_close(db) }
@@ -27,6 +32,18 @@ enum ActivityFixtures {
         INSERT INTO threads VALUES('one','/tmp/one','cli',0,''), ('two','/tmp/two','vscode',0,'');
         \(metadata)
         """)
+        if newChats {
+            create("state_5.sqlite", """
+            ALTER TABLE threads ADD COLUMN created_at INTEGER;
+            ALTER TABLE threads ADD COLUMN updated_at INTEGER;
+            CREATE TABLE project_roots(project_id, path);
+            INSERT INTO project_roots VALUES('a','/tmp/Repo');
+            INSERT INTO threads(id,cwd,source,archived,created_at) VALUES
+                ('new','/tmp/Repo','vscode',0,unixepoch()),
+                ('archived','/tmp/Repo','vscode',1,unixepoch()),
+                ('old','/tmp/Repo','vscode',0,unixepoch()-90000);
+            """)
+        }
         create("thread_history_1.sqlite", """
         CREATE TABLE thread_turns(thread_id, turn_id, status, started_at, completed_at, rollout_ordinal);
         INSERT INTO thread_turns VALUES('one','a','completed',unixepoch(),unixepoch(),1),
@@ -37,7 +54,17 @@ enum ActivityFixtures {
         create("state_13.sqlite", "CREATE TABLE threads(id)")
         try FileManager.default.moveItem(at: folder.appendingPathComponent("thread_history_1.sqlite"),
                                          to: folder.appendingPathComponent("thread_history_10.sqlite"))
-        return SessionMonitor.indexed(root: folder, now: Date())
+        return folder
+    }
+
+    static func forcedScan() async throws -> Bool {
+        let folder = try makeIndex(named: true, newChats: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": folder.path]))
+        let first = await monitor.codex()
+        let skipped = await monitor.codex()
+        let reopened = await monitor.codex(force: true)
+        return first?.count == 3 && skipped == nil && reopened == first
     }
 
     static func claude(_ status: String) throws -> Session {
@@ -69,7 +96,9 @@ enum ActivityFixtures {
         print("Reported windows: " + usage.windows.map(\.id).joined(separator: ", ") + ". Plan present: " + String(usage.detail?.isEmpty == false))
         if ProcessInfo.processInfo.environment["PULSE_CHECK_USAGE"] == "1" {
             let other = await ClaudeAccountUsage().fetch(trigger: .automatic)
-            print("Other windows: " + other.windows.map(\.id).joined(separator: ", ") + ". Plan present: " + String(other.detail?.isEmpty == false))
+            print("Plan windows returned: \(other.windows.count)")
+            print("Local totals present for both providers: " + String(usage.tokenHistory != nil && other.tokenHistory != nil))
+            print("Signed-out hint visible: " + String(other.fiveHour.message?.hasPrefix("Sign in to") == true))
         }
         return codex?.contains { $0.state == .working } == true
     }
@@ -87,19 +116,33 @@ extension ActivityFixtures {
         claude.additional = [UsageWindow(kind: .opus, usedPercentage: 45, resetsAt: nil, message: nil)]
         var codex = UsageStoreFixtures.usage(.codex, fiveHour: 0, weekly: 68, detail: "Pro")
         codex.fiveHour.usedPercentage = nil
+        var first = TokenHistory(), second = TokenHistory()
+        for age in 0..<TokenHistory.days where age % 5 != 2 {
+            let scale = (age * 13 % 17 + 1) * (age < 6 ? 7 : 1)
+            let project = ["Snowcap", "Repo", "repo-market"][age % 3]
+            let a = LocalTokenUsage(input: 600_000, output: 45_000, cacheRead: scale * 350_000)
+            first.include(a.priced(model: "claude-opus-5-5"), daysAgo: age, model: "claude-opus-5-5", project: project)
+            let b = LocalTokenUsage(input: 240_000, output: 15_000, cacheRead: scale * 850_000)
+            let model = age % 3 == 0 ? "gpt-6.2-sol" : "gpt-6.3-astra"
+            second.include(b.priced(model: model), daysAgo: age, model: model, project: project)
+        }
+        claude.tokenHistory = first
+        codex.tokenHistory = second
         let (usage, _, _) = UsageStoreFixtures.makeStore(claude: [claude], codex: [codex])
         await usage.refresh()
         let panel = AgentStatusPanel(store: store, usageStore: usage,
             appearance: AppearanceSettings(defaults: defaults), activeAgentSettings: ActiveAgentSettings(defaults: defaults),
             appLauncher: AgentAppLauncher(), openSettings: {}, resize: {}, dismiss: {})
-        let renderer = ImageRenderer(content: panel.background(Color.white).environment(\.colorScheme, .light))
+        let dark = ProcessInfo.processInfo.environment["PULSE_DARK"] != nil
+        let renderer = ImageRenderer(content: panel.background(dark ? Color(white: 0.115) : Color.white)
+            .environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = 2
         guard let image = renderer.cgImage else { return false }
         if let file = ProcessInfo.processInfo.environment["PULSE_PREVIEW"] {
             let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
             try png?.write(to: URL(fileURLWithPath: file))
         }
-        return image.width == 720 && image.height < 1300 && image.height > 440
+        return image.width == Int(AgentStatusPanel.width * 2) && image.height < 1900 && image.height > 1000
     }
 }
 

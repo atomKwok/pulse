@@ -12,6 +12,7 @@ final class UsageStore: ObservableObject {
 
     private let probes: [AgentKind: any UsageProbing]
     private let activeAgentsProvider: @MainActor () -> [AgentKind]
+    private var lastPlanSuccess: [AgentKind: Date] = [:]
     private var pollingEnabled = false
     private(set) var sleeping = false
 
@@ -67,9 +68,7 @@ final class UsageStore: ObservableObject {
         UsageAvailabilityClassifier.status(for: snapshot(for: agent))
     }
 
-    /// Triggers a one-off refresh. `.manual` re-resolves credentials from
-    /// scratch (re-attempting previously denied Keychain access) and clears the
-    /// cached-value preservation so stale numbers can't mask a fixed login.
+    /// Manual checks retry the client and bypass stale readings.
     func refresh(
         trigger: RefreshTrigger = .automatic,
         agents requestedAgents: [AgentKind]? = nil
@@ -88,10 +87,10 @@ final class UsageStore: ObservableObject {
         let activeSet = Set(activeAgents)
         let agents = (requestedAgents ?? activeAgents).filter(activeSet.contains)
         refreshingAgents = Set(agents)
-        let shouldForceCredentialRefresh = trigger == .manual
+        let manual = trigger == .manual
         let previous = snapshots
 
-        if shouldForceCredentialRefresh {
+        if manual {
             // Keep showing the current numbers while the fetch runs — blanking
             // to a loading placeholder mid-refresh makes the dropdown collapse
             // and re-expand. The merge below still replaces them wholesale.
@@ -103,29 +102,37 @@ final class UsageStore: ObservableObject {
         await withTaskGroup(of: (AgentKind, AgentUsageSnapshot).self) { group in
             for agent in agents {
                 guard let probe = probes[agent] else { continue }
-                group.addTask {
-                    (agent, await probe.fetch(trigger: trigger))
+                if let progressive = probe as? any PlanReportingProbe, previous[agent]?.tokenHistory == nil {
+                    group.addTask { [weak self] in
+                        let snapshot = await progressive.fetch(trigger: trigger) { [weak self] plan in
+                            await self?.publishPlan(plan)
+                        }
+                        return (agent, snapshot)
+                    }
+                } else {
+                    group.addTask { (agent, await probe.fetch(trigger: trigger)) }
                 }
             }
 
-            // Publish each provider independently so a slow credential prompt
+            // Publish each provider independently so a slow client
             // cannot hide a successful response from the other provider.
             for await (agent, current) in group {
                 guard activeAgentsProvider().contains(agent) else { continue }
                 let now = Date()
-                let recent = lastSuccess[agent].map { now.timeIntervalSince($0) < 900 } ?? false
+                let recent = lastPlanSuccess[agent].map { now.timeIntervalSince($0) < 900 } ?? false
                 let result = UsageSnapshotMerger.merge(
                     previous: previous[agent] ?? .loading(agent),
                     current: current,
                     preservedFailureCount: preservedFailureCounts[agent, default: 0],
-                    shouldPreservePrevious: recent && !shouldForceCredentialRefresh
+                    shouldPreservePrevious: recent && !manual
                 )
                 if result.preservedPrevious {
                     preservedFailureCounts[agent, default: 0] += 1
                 } else {
                     preservedFailureCounts[agent] = 0
                 }
-                if result.hasFreshUsageData {
+                if result.hasFreshUsageData { lastPlanSuccess[agent] = now }
+                if result.hasFreshUsageData || current.tokenHistory != nil {
                     lastSuccess[agent] = now
                     lastUpdated = now
                 }
@@ -144,6 +151,13 @@ final class UsageStore: ObservableObject {
         if !pendingAgents.isEmpty {
             await refresh(agents: pendingAgents)
         }
+    }
+
+    private func publishPlan(_ plan: AgentUsageSnapshot) {
+        guard activeAgentsProvider().contains(plan.agent), !plan.windows.isEmpty else { return }
+        var interim = plan
+        interim.scanningHistory = true
+        snapshots[plan.agent] = interim
     }
 
     @Published private var visible = false

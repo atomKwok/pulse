@@ -36,6 +36,7 @@ final class AgentStatusStore: ObservableObject {
         var seen = Set<String>()
         let unique = sessions.filter { seen.insert($0.id).inserted }.sorted {
             if ($0.state == .idle) != ($1.state == .idle) { return $1.state == .idle }
+            if $0.lastActivity != $1.lastActivity { return $0.lastActivity > $1.lastActivity }
             return ($0.project, $0.id) < ($1.project, $1.id)
         }
         guard old != unique else { return }

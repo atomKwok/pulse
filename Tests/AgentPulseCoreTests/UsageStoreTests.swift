@@ -57,6 +57,27 @@ import Testing
         #expect(store.snapshot(for: .claude).detail?.contains("Cached:") == true)
     }
 
+    @Test func temporaryPlanOutageKeepsRecentLimitsUntilRecovery() async {
+        let unavailable = UsageStoreFixtures.failure(.claude, message: "Plan limits unavailable")
+        let probe = FakeUsageProbe([
+            UsageStoreFixtures.usage(.claude, fiveHour: 10, weekly: 20),
+            unavailable, unavailable,
+            UsageStoreFixtures.usage(.claude, fiveHour: 15, weekly: 25),
+            UsageStoreFixtures.failure(.claude, message: "Sign in to Claude Code to see plan limits.")
+        ])
+        let store = UsageStore(probes: [.claude: probe], startRefreshLoop: false)
+        await store.refresh()
+        for _ in 0..<2 {
+            await store.refresh()
+            #expect(store.snapshot(for: .claude).source == .cached)
+            #expect(store.snapshot(for: .claude).weekly.usedPercentage == 20)
+        }
+        await store.refresh()
+        #expect(store.snapshot(for: .claude).weekly.usedPercentage == 25)
+        await store.refresh()
+        #expect(store.status(for: .claude).availability == .notLoggedIn)
+    }
+
     @Test func manualRefreshForcesCredentialRefreshAndClearsCache() async {
         let (store, claudeProbe, _) = UsageStoreFixtures.makeStore(
             claude: [
@@ -176,5 +197,39 @@ import Testing
         await store.refresh()
         await store.refresh()
         #expect(store.snapshot(for: .codex).windows.map(\.kind) == [.weekly])
+    }
+}
+
+@MainActor @Suite struct ProgressiveUsageTests {
+    private struct Probe: PlanReportingProbe {
+        let duringScan: @MainActor @Sendable () -> Void
+
+        func fetch(trigger: RefreshTrigger,
+                   reportPlan: @Sendable (AgentUsageSnapshot) async -> Void) async -> AgentUsageSnapshot {
+            var plan = UsageStoreFixtures.usage(.codex, fiveHour: 12, weekly: 30)
+            await reportPlan(plan)
+            await duringScan()
+            plan.tokenHistory = TokenHistory(totals: [.quarter: LocalTokenUsage(output: 123)])
+            return plan
+        }
+    }
+
+    private final class Observer {
+        weak var store: UsageStore?
+        var observed = false
+    }
+
+    @Test func planAppearsBeforeHistoryAndThenSettles() async {
+        let observer = Observer()
+        let probe = Probe {
+            let interim = observer.store?.snapshot(for: .codex)
+            observer.observed = interim?.scanningHistory == true && interim?.weekly.usedPercentage == 30
+        }
+        let store = UsageStore(probes: [.codex: probe], startRefreshLoop: false)
+        observer.store = store
+        await store.refresh()
+        #expect(observer.observed)
+        #expect(store.snapshot(for: .codex).tokenHistory?.totals[.quarter]?.total == 123)
+        #expect(!store.snapshot(for: .codex).scanningHistory)
     }
 }

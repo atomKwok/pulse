@@ -23,6 +23,7 @@ struct Session: Equatable, Identifiable, Sendable {
     var interrupted = false
     var projectName: String?
     var sessionName: String?
+    var lastActivity: TimeInterval = 0
     var source: String { cli ? "CLI" : "Desktop" }
 
     var displayName: String? {

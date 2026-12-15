@@ -1,20 +1,26 @@
 import Foundation
 
-actor ClaudeAccountUsage: UsageProbing {
+actor ClaudeAccountUsage: PlanReportingProbe {
+    private let tokens = LocalTokenReader()
     private let legacy = ClaudeUsageProbe()
-    private var retryCLI = Date.distantPast
 
-    func fetch(trigger: RefreshTrigger) async -> AgentUsageSnapshot {
-        let home = FileManager.default.homeDirectoryForCurrentUser
+    func fetch(trigger: RefreshTrigger, reportPlan: @Sendable (AgentUsageSnapshot) async -> Void) async -> AgentUsageSnapshot {
         let locations = SessionLocations()
+        async let local = tokens.history(in: [locations.claude.appendingPathComponent("projects")])
+        var snapshot = await planLimits(locations, trigger: trigger)
+        if !snapshot.windows.isEmpty { await reportPlan(snapshot) }
+        snapshot.tokenHistory = await local
+        if snapshot.windows.isEmpty && snapshot.tokenHistory != nil { snapshot.source = .localTokens }
+        return snapshot
+    }
+
+    private func planLimits(_ locations: SessionLocations, trigger: RefreshTrigger) async -> AgentUsageSnapshot {
+        let home = FileManager.default.homeDirectoryForCurrentUser
         let profile = Self.read(locations.profile)
         let account = profile?["oauthAccount"] as? [String: Any]
         let tier = [account?["organizationRateLimitTier"], account?["userRateLimitTier"], account?["organizationType"]].compactMap { $0 as? String }.joined(separator: " ")
         let plan = ["Max", "Pro", "Team", "Enterprise", "Free"].first { tier.localizedCaseInsensitiveContains($0) }
-        if Date() >= retryCLI || trigger == .manual {
-            if let result = await cli(plan: plan) { return result }
-            retryCLI = Date().addingTimeInterval(1800)
-        }
+        if let result = await cli(plan: plan) { return result }
         let url = home.appendingPathComponent("Library/Application Support/Claude/plan-usage-history.json")
         if !locations.customProfile, let history = Self.read(url),
            let snapshot = Self.desktop(history, org: account?["organizationUuid"] as? String, plan: plan) {
@@ -42,9 +48,27 @@ actor ClaudeAccountUsage: UsageProbing {
                     "--setting-sources", "", "--settings", #"{"disableAllHooks":true}"#]
         guard let output = try? await ProcessRunner.run(executable: "claude", arguments: args, input: input,
             timeout: 15, currentDirectory: FileManager.default.homeDirectoryForCurrentUser) else { return nil }
+        if let reading = Self.clientReading(output, plan: plan) { return reading }
+        return nil
+    }
+
+    static func clientSignedOut(_ output: String) -> Bool {
+        output.split(separator: "\n").contains { line in
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  obj["type"] as? String == "control_response",
+                  let reply = obj["response"] as? [String: Any], reply["request_id"] as? String == "init",
+                  let result = reply["response"] as? [String: Any],
+                  let account = result["account"] as? [String: Any] else { return false }
+            return account["tokenSource"] as? String == "none"
+        }
+    }
+
+    static func clientReading(_ output: String, plan: String?) -> AgentUsageSnapshot? {
         for line in output.split(separator: "\n") {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  obj["type"] as? String == "control_response",
                   let reply = obj["response"] as? [String: Any], reply["request_id"] as? String == "limits",
+                  reply["subtype"] as? String == "success",
                   let result = reply["response"] as? [String: Any], result["rate_limits_available"] as? Bool == true,
                   let limits = result["rate_limits"] as? [String: Any],
                   let data = try? JSONSerialization.data(withJSONObject: limits),
@@ -58,9 +82,13 @@ actor ClaudeAccountUsage: UsageProbing {
 
     static func desktop(_ history: [String: Any], org: String?, plan: String?) -> AgentUsageSnapshot? {
         guard let version = history["version"] as? Int, [1, 2].contains(version),
-              let samples = history["samples"] as? [[String: Any]], let sample = samples.last,
-              let t = sample["t"] as? Double, (0..<1800).contains(Date().timeIntervalSince1970 - t / 1000),
-              org == nil || sample["org"] as? String == org else { return nil }
+              let samples = history["samples"] as? [[String: Any]] else { return nil }
+        let now = Date().timeIntervalSince1970
+        let valid = samples.filter { sample in
+            guard let t = sample["t"] as? Double, (0..<1800).contains(now - t / 1000) else { return false }
+            return org == nil || sample["org"] as? String == org
+        }
+        guard let sample = valid.max(by: { ($0["t"] as? Double ?? 0) < ($1["t"] as? Double ?? 0) }) else { return nil }
         let values = version == 1 ? sample : sample["u"] as? [String: Any] ?? [:]
         func window(_ name: String, _ kind: UsageWindowKind) -> UsageWindow {
             UsageWindow(kind: kind, usedPercentage: values[name] as? Double, resetsAt: nil, message: nil)
