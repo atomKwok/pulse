@@ -243,6 +243,16 @@ final class StatusItemController: NSObject {
         stopDismissMonitoring()
         return popoverPanel
     }
+
+    var probeStatusItem: (frame: NSRect, image: NSImage)? {
+        guard let window = statusItem.button?.window, let image = statusItem.button?.image else { return nil }
+        return (window.frame, image)
+    }
+
+    func showSettingsProbe() -> NSWindow? {
+        showSettingsWindow()
+        return settingsWindowController?.window
+    }
     #endif
 
     @objc private func togglePopover() {
