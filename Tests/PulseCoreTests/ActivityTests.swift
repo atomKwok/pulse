@@ -91,6 +91,11 @@ import Testing
         #expect(rows.first?.turn == "1")
     }
 
+    @Test func fallbackRecoversLatestThreadName() async throws {
+        let labels = try await ActivityFixtures.fallbackLabels()
+        #expect(labels == ["Repo · Desktop", "Repo · Desktop · Build dashboard"])
+    }
+
     @Test func truncatedLog() throws {
         #expect(try ActivityFixtures.tail("task_started")?.state == .working)
         #expect(try ActivityFixtures.tail("task_complete")?.state == .idle)

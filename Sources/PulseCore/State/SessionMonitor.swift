@@ -10,6 +10,9 @@ actor SessionMonitor {
     private var discoverAfter = Date.distantPast
     private var previousStamp: [Date?] = []
     private var logPaths: [String] = []
+    private var namesFile: URL { locations.codex.appendingPathComponent("session_index.jsonl") }
+    private var namesStamp: Date?
+    private var threadNames: [String: String] = [:]
     private var lastScan = Date.distantPast
     private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
     private var writerChecks: [String: (turn: String?, checked: Date, owner: pid_t?)] = [:]
@@ -64,6 +67,7 @@ actor SessionMonitor {
         paths.insert(locations.codex.path)
         paths.formUnion(index?.paths ?? [])
         paths.formUnion(logPaths)
+        paths.insert(namesFile.path)
         if previousStamp.isEmpty {
             for folder in Self.logFolders(root: locations.codex, now: Date()) {
                 paths.insert(folder.path)
@@ -120,7 +124,7 @@ actor SessionMonitor {
             func modified(_ path: String) -> Date? {
                 (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             }
-            let databaseStamp = index.paths.map(modified)
+            let databaseStamp = (index.paths + [namesFile.path]).map(modified)
             let stamp = databaseStamp + logPaths.map(modified)
             guard force || stamp != previousStamp || now.timeIntervalSince(lastScan) > 30 else { return nil }
             var logs: [String] = []
@@ -134,7 +138,7 @@ actor SessionMonitor {
                 let result = rows.isEmpty ? rollouts(root: root, now: now) : rows
                 indexedSource = !rows.isEmpty || result.isEmpty
                 disconnected.remove(.codex)
-                return reconcile(result, now: now)
+                return reconcile(named(result), now: now)
             }
             if !previousStamp.isEmpty && now.timeIntervalSince(lastScan) < 60 { return nil }
             previousStamp = []
@@ -142,7 +146,42 @@ actor SessionMonitor {
         indexedSource = false
         let rows = rollouts(root: root, now: now)
         if rows.isEmpty { disconnected.insert(.codex) } else { disconnected.remove(.codex) }
-        return reconcile(rows, now: now)
+        return reconcile(named(rows), now: now)
+    }
+
+    // Log headers often predate the first thread name. The separate name
+    // index remains available during history rebuilds and database contention.
+    private func named(_ rows: [Session]) -> [Session] {
+        guard rows.contains(where: { $0.displayName == nil }),
+              let attrs = try? namesFile.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+              attrs.isRegularFile == true, attrs.isSymbolicLink != true,
+              let stamp = attrs.contentModificationDate else { return rows }
+        if stamp != namesStamp {
+            struct Record: Decodable {
+                let id: String
+                let thread_name: String
+            }
+            guard let file = try? FileHandle(forReadingFrom: namesFile) else { return rows }
+            defer { try? file.close() }
+            let limit = 4 * 1024 * 1024
+            guard let end = try? file.seekToEnd(),
+                  (try? file.seek(toOffset: end > limit ? end - UInt64(limit) : 0)) != nil,
+                  let data = try? file.read(upToCount: limit) else { return rows }
+            let decoder = JSONDecoder()
+            var names: [String: String] = [:]
+            for line in data.split(separator: 10) {
+                guard let record = try? decoder.decode(Record.self, from: line) else { continue }
+                names[record.id] = record.thread_name
+            }
+            threadNames = names
+            namesStamp = stamp
+        }
+        return rows.map { row in
+            guard row.displayName == nil, let name = threadNames[row.id] else { return row }
+            var result = row
+            result.sessionName = name
+            return result
+        }
     }
 
     // A historic in-progress row alone is not proof of a live turn. Where the

@@ -120,6 +120,30 @@ enum ActivityFixtures {
         return await monitor.codex(now: now)
     }
 
+    static func fallbackLabels() async throws -> [String?] {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let now = Date()
+        let folder = SessionMonitor.logFolders(root: root, now: now)[0]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = """
+        {"payload":{"id":"one","cwd":"/tmp/Repo","source":"vscode"}}
+        {"payload":{"type":"task_started","turn_id":"a"}}
+        """
+        try Data(log.utf8).write(to: folder.appendingPathComponent("log.jsonl"))
+        let monitor = SessionMonitor(locations: SessionLocations(environment: ["CODEX_HOME": root.path]))
+        let first = await monitor.codex(now: now)
+        let names = """
+        {"id":"one","thread_name":"Old"}
+        {"id":"two","thread_name":"Other"}
+        {"id":"one","thread_name":"Build dashboard"}
+        {"id":
+        """
+        try Data(names.utf8).write(to: root.appendingPathComponent("session_index.jsonl"))
+        let second = await monitor.codex(now: now)
+        return [first?.first?.rowLabel, second?.first?.rowLabel]
+    }
+
     static func forcedScan() async throws -> Bool {
         let folder = try makeIndex(named: true, newChats: true)
         defer { try? FileManager.default.removeItem(at: folder) }
