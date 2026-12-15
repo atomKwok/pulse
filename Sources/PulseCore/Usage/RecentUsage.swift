@@ -25,7 +25,7 @@ extension CodexUsageProbe {
                 guard line.range(of: Data(#""rate_limits""#.utf8)) != nil,
                       let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                       record["type"] as? String == "event_msg",
-                      let stamp = ClaudeUsageProbe.parseISODate(record["timestamp"] as? String),
+                      let stamp = UsageTimestamp.parseISODate(record["timestamp"] as? String),
                       stamp > newest, stamp <= now,
                       let payload = record["payload"] as? [String: Any],
                       let bucket = payload["rate_limits"] as? [String: Any],

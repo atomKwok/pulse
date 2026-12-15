@@ -85,7 +85,7 @@ struct PulseSettingsView: View {
                     Text("Local activity").pulseFont(size: 15)
                     Text("Enabled agents use local session files and databases. Recent log entries can contain conversation text. Pulse keeps activity and usage in memory and does not save transcripts.")
                     Text("Account usage").pulseFont(size: 15)
-                    Text("Usage checks use signed-in clients and recent local readings. The compatibility fallback can access Keychain and refresh existing credentials with the provider.")
+                    Text("Token totals come from local project and session logs for the selected days. Plan checks use the clients’ own sign-ins and recent local readings. Pulse does not read Keychain or manage account credentials.")
                 default:
                     ForEach(ActivityNotice.allCases, id: \.rawValue) { event in
                         Toggle(event.rawValue, isOn: Binding(get: { notificationPreferences.enabled(event) },

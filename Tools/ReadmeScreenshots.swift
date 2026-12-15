@@ -77,7 +77,7 @@ private struct SampleUsage: UsageProbing {
                 weekly: UsageWindow(kind: .weekly, usedPercentage: 68, resetsAt: now + 3 * 86_400 + 4 * 3_600),
                 detail: "Max",
                 additional: [UsageWindow(kind: .sonnet, usedPercentage: 31, resetsAt: now + 3 * 86_400 + 4 * 3_600)],
-                source: .account,
+                source: .client,
                 tokenHistory: history)
         case .codex:
             return AgentUsageSnapshot(

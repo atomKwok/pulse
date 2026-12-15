@@ -16,5 +16,3 @@ extension PlanReportingProbe {
 }
 
 extension CodexUsageProbe: PlanReportingProbe {}
-
-extension ClaudeUsageProbe: UsageProbing {}
