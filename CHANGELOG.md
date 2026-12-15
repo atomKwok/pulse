@@ -25,7 +25,8 @@ Notable user-facing changes follow [Keep a Changelog](https://keepachangelog.com
 - Monitoring reestablishes its baseline after wake and checks for abandoned writers ([#105](https://github.com/martinbha/agent-pulse/pull/105)).
 - Resized panels stay within the bounds of their own display ([#110](https://github.com/martinbha/agent-pulse/pull/110)).
 - Account readings appear independently and cached limits expire at reset ([#114](https://github.com/martinbha/agent-pulse/pull/114)).
+- Settings controls respond to clicks across their full rows ([#120](https://github.com/martinbha/pulse/pull/120)).
 
 ### Security
 
-- Credential refreshes use native Keychain operations and check the original account record before replacing it ([#103](https://github.com/martinbha/agent-pulse/pull/103)).
+- Pulse no longer reads Keychain, credential files or tokens. Plan limits come from the clients’ own sign-ins, and the bundle check rejects direct Keychain calls ([#120](https://github.com/martinbha/pulse/pull/120)).
