@@ -82,6 +82,20 @@ import Testing
 }
 
 @Suite struct TokenReportTests {
+    @Test func alignsSnapshotsAcrossMidnight() {
+        let today = LocalTokenFixtures.midnightReport(.today)
+        #expect(today.total.total.total == 20)
+        #expect(today.projects["Old"] == nil)
+        #expect(today.trend[23].total.total == 0)
+        let yesterday = LocalTokenFixtures.midnightReport(.yesterday)
+        #expect(yesterday.trend[23].total.total == 100)
+        #expect(yesterday.models["Earlier"]?.total.total == 100)
+        let week = LocalTokenFixtures.midnightReport(.week)
+        #expect(week.total.total.total == 120)
+        #expect(week.projects["Outside"] == nil)
+        #expect(week.busiest == 1)
+    }
+
     @Test func filtersPeriodsAndCombinesFoldersWithCachedTokens() {
         var a = TokenHistory(), b = TokenHistory()
         a.include(.init(cacheRead: 20), daysAgo: 0, hour: 12, model: "claude-opus-5-5", project: "Repo")

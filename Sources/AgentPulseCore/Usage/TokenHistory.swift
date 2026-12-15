@@ -27,8 +27,8 @@ struct TokenHistory: Sendable, Equatable {
     var totals: [TokenPeriod: LocalTokenUsage] = [:]
     var daily: [Int: LocalTokenUsage] = [:]
     var hourly: [Int: [Int: LocalTokenUsage]] = [:]
-    var models: [TokenPeriod: [String: LocalTokenUsage]] = [:]
-    var projects: [TokenPeriod: [String: LocalTokenUsage]] = [:]
+    var models: [Int: [String: LocalTokenUsage]] = [:]
+    var projects: [Int: [String: LocalTokenUsage]] = [:]
 
     mutating func include(_ tokens: LocalTokenUsage, daysAgo: Int, hour: Int = 0,
                           model: String? = nil, project: String? = nil) {
@@ -39,9 +39,9 @@ struct TokenHistory: Sendable, Equatable {
         let projectLabel = project.flatMap { $0.isEmpty ? nil : $0 } ?? "Unassigned"
         for period in TokenPeriod.allCases where period.ages.contains(daysAgo) {
             totals[period, default: .init()].add(tokens)
-            models[period, default: [:]][modelLabel, default: .init()].add(tokens)
-            projects[period, default: [:]][projectLabel, default: .init()].add(tokens)
         }
+        models[daysAgo, default: [:]][modelLabel, default: .init()].add(tokens)
+        projects[daysAgo, default: [:]][projectLabel, default: .init()].add(tokens)
     }
 
     static func displayModel(_ id: String?) -> String {

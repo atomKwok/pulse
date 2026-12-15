@@ -54,6 +54,17 @@ enum LocalTokenFixtures {
 }
 
 extension LocalTokenFixtures {
+    static func midnightReport(_ period: TokenPeriod) -> TokenReport {
+        let calendar = Calendar.current
+        let now = calendar.startOfDay(for: Date())
+        var previous = TokenHistory(today: calendar.date(byAdding: .day, value: -1, to: now)!)
+        previous.include(.init(input: 100), daysAgo: 0, hour: 23, model: "Earlier", project: "Old")
+        previous.include(.init(input: 500), daysAgo: 6, project: "Outside")
+        var current = TokenHistory(today: now)
+        current.include(.init(input: 20), daysAgo: 0, hour: 0, project: "New")
+        return TokenReport(histories: [.claude: previous, .codex: current], period: period, metric: .tokens, now: now)
+    }
+
     static func mixedHistory() async throws -> [Int?] {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

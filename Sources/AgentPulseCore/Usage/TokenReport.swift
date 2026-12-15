@@ -42,25 +42,31 @@ struct TokenReport {
     var models: [String: TokenSplit] = [:]
     var projects: [String: TokenSplit] = [:]
 
-    init(histories: [AgentKind: TokenHistory], period: TokenPeriod, metric: UsageMetric) {
+    init(histories: [AgentKind: TokenHistory], period: TokenPeriod, metric: UsageMetric, now: Date = Date()) {
         self.period = period
         self.metric = metric
-        today = histories.values.map(\.today).max() ?? Calendar.current.startOfDay(for: Date())
+        let calendar = Calendar.current
+        today = calendar.startOfDay(for: now)
+        // Providers refresh independently and may straddle local midnight.
         for (agent, history) in histories {
-            if let usage = history.totals[period] { total.add(usage, for: agent) }
-            for (age, usage) in history.daily {
+            let offset = calendar.dateComponents([.day], from: history.today, to: today).day ?? 0
+            for (sourceAge, usage) in history.daily {
+                let age = sourceAge + offset
+                guard (0..<TokenHistory.days).contains(age) else { continue }
                 days[age, default: TokenSplit()].add(usage, for: agent)
-            }
-            if period.hourly {
-                for (hour, usage) in history.hourly[period.ages.lowerBound] ?? [:] {
-                    hours[hour, default: TokenSplit()].add(usage, for: agent)
+                guard period.ages.contains(age) else { continue }
+                total.add(usage, for: agent)
+                if period.hourly {
+                    for (hour, count) in history.hourly[sourceAge] ?? [:] {
+                        hours[hour, default: TokenSplit()].add(count, for: agent)
+                    }
                 }
-            }
-            for (name, usage) in history.models[period] ?? [:] {
-                models[name, default: TokenSplit()].add(usage, for: agent)
-            }
-            for (name, usage) in history.projects[period] ?? [:] {
-                projects[name, default: TokenSplit()].add(usage, for: agent)
+                for (name, count) in history.models[sourceAge] ?? [:] {
+                    models[name, default: TokenSplit()].add(count, for: agent)
+                }
+                for (name, count) in history.projects[sourceAge] ?? [:] {
+                    projects[name, default: TokenSplit()].add(count, for: agent)
+                }
             }
         }
     }
