@@ -44,9 +44,31 @@ actor ClaudeAccountUsage: PlanReportingProbe {
         let args = ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                     "--no-session-persistence", "--tools", "", "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#,
                     "--setting-sources", "", "--settings", #"{"disableAllHooks":true}"#]
-        guard let output = try? await ProcessRunner.run(executable: "claude", arguments: args, input: input,
-            timeout: 15, currentDirectory: FileManager.default.homeDirectoryForCurrentUser) else { return nil }
-        return Self.clientReading(output, plan: plan)
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        guard let primary = ProcessRunner.which("claude") else { return nil }
+        let native = home.appendingPathComponent(".local/bin/claude")
+        let alternate = FileManager.default.isExecutableFile(atPath: native.path)
+            && native.resolvingSymlinksInPath() != URL(fileURLWithPath: primary).resolvingSymlinksInPath()
+        let candidates = alternate ? [primary, native.path] : [primary]
+        for path in candidates {
+            guard let output = try? await ProcessRunner.run(executable: path, arguments: args, input: input,
+                timeout: 15, currentDirectory: home) else { return nil }
+            if let snapshot = Self.clientReading(output, plan: plan) { return snapshot }
+            // An older PATH installation can shadow the native client. Only
+            // retry an unsupported command, never an account or network error.
+            guard Self.unsupportedUsage(output) else { break }
+        }
+        return nil
+    }
+
+    static func unsupportedUsage(_ output: String) -> Bool {
+        output.split(separator: "\n").contains { line in
+            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  obj["type"] as? String == "control_response",
+                  let reply = obj["response"] as? [String: Any], reply["request_id"] as? String == "limits",
+                  reply["subtype"] as? String == "error", let error = reply["error"] as? String else { return false }
+            return error.localizedCaseInsensitiveContains("unsupported control request subtype: get_usage")
+        }
     }
 
     static func clientSignedOut(_ output: String) -> Bool {

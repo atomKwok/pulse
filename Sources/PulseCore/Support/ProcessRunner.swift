@@ -41,7 +41,7 @@ enum ProcessRunner {
         timeout: TimeInterval = 20,
         currentDirectory: URL? = nil
     ) async throws -> String {
-        guard let resolved = which(executable) else {
+        guard let resolved = executable.hasPrefix("/") ? executable : which(executable) else {
             throw ProcessRunnerError.executableNotFound(executable)
         }
 

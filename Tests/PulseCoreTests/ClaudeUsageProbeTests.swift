@@ -50,6 +50,14 @@ import Testing
         #expect(UsageAvailabilityClassifier.status(for: snapshot).availability == .notLoggedIn)
     }
 
+    @Test func retryOnlyForUnsupportedUsageRequests() {
+        let error = #"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"Unsupported control request subtype: get_usage"}}"#
+        #expect(ClaudeAccountUsage.unsupportedUsage(error))
+        #expect(!ClaudeAccountUsage.unsupportedUsage(#"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"Authentication failed"}}"#))
+        let signedOut = #"{"type":"control_response","response":{"request_id":"init","response":{"account":{"tokenSource":"none"}}}}"#
+        #expect(ClaudeAccountUsage.clientReading(signedOut + "\n" + error, plan: nil)?.windows.isEmpty == true)
+    }
+
     @Test func missingOrUnsupportedClientReturnsNoQuotas() {
         #expect(ClaudeAccountUsage.clientReading("", plan: nil) == nil)
         let response = #"{"type":"control_response","response":{"request_id":"limits","subtype":"error","error":"unsupported"}}"#
