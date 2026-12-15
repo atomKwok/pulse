@@ -22,8 +22,8 @@ trap 'rm -rf "$temp"' EXIT
 export PULSE_OUTPUT_DIR="$temp/build"
 scripts/build-app-bundle
 version="$(tr -d '[:space:]' <VERSION)"
-name="Agent-Pulse-$version"
-app="$PULSE_OUTPUT_DIR/Agent Pulse.app"
+name="Pulse-$version"
+app="$PULSE_OUTPUT_DIR/Pulse.app"
 mkdir "$temp/layout" "$temp/artifacts"
 image="$temp/artifacts/$name.dmg"
 
@@ -36,9 +36,9 @@ if [[ "$mode" = --notarize ]]; then
   spctl --assess --type execute "$app"
 fi
 
-ditto "$app" "$temp/layout/Agent Pulse.app"
+ditto "$app" "$temp/layout/Pulse.app"
 ln -s /Applications "$temp/layout/Applications"
-hdiutil create -quiet -volname "Agent Pulse" -srcfolder "$temp/layout" -format UDZO "$image"
+hdiutil create -quiet -volname "Pulse" -srcfolder "$temp/layout" -format UDZO "$image"
 hdiutil verify -quiet "$image"
 
 if [[ "$mode" = --notarize ]]; then
@@ -48,7 +48,7 @@ if [[ "$mode" = --notarize ]]; then
   xcrun stapler validate "$image"
   if [[ -n "${UPDATE_FEED_URL:-}" ]]; then
     .build/update-tools/bin/generate_appcast --download-url-prefix \
-      "https://github.com/martinbha/agent-pulse/releases/download/v$version/" "$temp/artifacts"
+      "https://github.com/martinbha/pulse/releases/download/v$version/" "$temp/artifacts"
     test -s "$temp/artifacts/appcast.xml"
   fi
 fi
@@ -60,13 +60,13 @@ cask "agent-pulse" do
   version "$version"
   sha256 "$digest"
 
-  url "https://github.com/martinbha/agent-pulse/releases/download/v#{version}/Agent-Pulse-#{version}.dmg"
-  name "Agent Pulse"
+  url "https://github.com/martinbha/pulse/releases/download/v#{version}/Pulse-#{version}.dmg"
+  name "Pulse"
   desc "Menu bar session activity and usage monitor"
-  homepage "https://github.com/martinbha/agent-pulse"
+  homepage "https://github.com/martinbha/pulse"
 
   depends_on macos: ">= :sonoma"
-  app "Agent Pulse.app"
+  app "Pulse.app"
 end
 CASK
 ruby -c "$temp/artifacts/agent-pulse.rb"

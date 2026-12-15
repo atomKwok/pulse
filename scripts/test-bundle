@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-app="dist/Agent Pulse.app"
+app="dist/Pulse.app"
 scripts/check-bundle "$app"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
