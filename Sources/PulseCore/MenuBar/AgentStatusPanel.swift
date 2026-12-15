@@ -129,8 +129,8 @@ struct AgentStatusPanel: View {
                 .frame(width: 20, height: 20)
             }
             .buttonStyle(.plain)
-            .disabled(usageStore.isRefreshing)
-            .help("Refresh activity and usage")
+            .disabled(usageStore.manualPending)
+            .help(usageStore.manualPending ? "Refresh queued" : "Refresh activity and usage")
         }
     }
 }

@@ -170,13 +170,20 @@ enum ProcessRunner {
     }
 
     // Re-read the login environment on explicit refresh, away from the UI.
-    private static let pathLock = NSLock()
-    nonisolated(unsafe) private static var loginPath = loginShellPath()
-    private static var cachedPath: String? { pathLock.withLock { loginPath } }
+    private final class LoginPath: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = loginShellPath()
+        func read() -> String? { lock.withLock { value } }
+        func reload() {
+            let path = loginShellPath()
+            lock.withLock { value = path }
+        }
+    }
+    private static let loginPath = LoginPath()
+    private static var cachedPath: String? { loginPath.read() }
 
     static func rediscover() async {
-        let path = await Task.detached(priority: .utility) { loginShellPath() }.value
-        pathLock.withLock { loginPath = path }
+        await Task.detached(priority: .utility) { loginPath.reload() }.value
     }
 
     static func installations(_ name: String, directories: [String]) -> [String] {

@@ -119,6 +119,21 @@ import Testing
         #expect(claudeProbe.fetchCount == 1)
     }
 
+    @Test func overlappingManualChecksCoalesceWithoutLosingManualTrigger() async {
+        let probe = FakeUsageProbe([UsageStoreFixtures.usage(.claude, fiveHour: 40, weekly: 17)],
+                                   fetchDelayNanoseconds: 50_000_000)
+        let store = UsageStore(probes: [.claude: probe], activeAgentsProvider: { [.claude] }, startRefreshLoop: false)
+        async let initial: Void = store.refresh()
+        while !store.isRefreshing { await Task.yield() }
+        await store.refresh(trigger: .manual)
+        await store.refresh(trigger: .manual)
+        #expect(store.manualPending)
+        await initial
+        #expect(!store.manualPending)
+        #expect(probe.fetchCount == 2)
+        #expect(probe.manualTriggerCount == 1)
+    }
+
     @Test func refreshSkipsInactiveAgentProbes() async {
         let defaults = UsageStoreFixtures.ephemeralDefaults()
         let activeAgentSettings = ActiveAgentSettings(defaults: defaults)

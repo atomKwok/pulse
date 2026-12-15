@@ -66,8 +66,11 @@ struct PulseSettingsView: View {
                         }
                     }
                 case "Diagnostics":
-                    DiagnosticsView(health: runtime.health, usage: runtime.usageStore,
-                                    agents: activeAgentSettings.activeAgents, permission: permission, refreshAll: runtime.refreshAll)
+                    ScrollView {
+                        DiagnosticsView(health: runtime.health, usage: runtime.usageStore,
+                                        agents: activeAgentSettings.activeAgents, permission: permission,
+                                        refreshAll: runtime.refreshAll)
+                    }
                 case "About":
                     Text("Pulse " + PulseVersion.current).pulseFont(size: 18)
                     Text("Menu bar session activity and account usage for macOS.")

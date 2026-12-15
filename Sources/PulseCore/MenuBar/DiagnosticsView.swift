@@ -14,23 +14,25 @@ struct DiagnosticsView: View {
     }
 
     var body: some View {
-        ForEach(agents) { agent in
-            Text(section(agent)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-        }
-        Text("Notifications — " + permission)
-        HStack {
-            Button(copied ? "Copied" : "Copy diagnostics") {
-                let report = ["Pulse " + PulseVersion.current] + agents.map(section) + ["Notifications — " + permission]
-                NSPasteboard.general.clearContents()
-                copied = NSPasteboard.general.setString(report.joined(separator: "\n\n"), forType: .string)
+        VStack(alignment: .leading, spacing: 16) {
+            ForEach(agents) { agent in
+                Text(section(agent)).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
             }
-            Button("Refresh activity and usage") {
-                copied = false
-                refreshAll()
-            }.disabled(usage.isRefreshing)
+            Text("Notifications — " + permission)
+            HStack {
+                Button(copied ? "Copied" : "Copy diagnostics") {
+                    let report = ["Pulse " + PulseVersion.current] + agents.map(section) + ["Notifications — " + permission]
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(report.joined(separator: "\n\n"), forType: .string)
+                }
+                Button(usage.manualPending ? "Refresh queued" : "Refresh activity and usage") {
+                    copied = false
+                    refreshAll()
+                }.disabled(usage.manualPending)
+            }
+            Text("The report includes the version and status shown here. It omits project names, paths and account details.")
+                .foregroundStyle(.secondary)
         }
-        Text("The report includes the version and status shown here. It omits project names, paths and account details.")
-            .foregroundStyle(.secondary)
     }
 }
 

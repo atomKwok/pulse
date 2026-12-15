@@ -11,10 +11,21 @@ failure. During a temporary failure, automatic checks can keep a labeled copy
 of the last successful reading for up to 15 minutes. Expired windows are removed
 when recovering from a failed refresh.
 
+Refresh in the panel or Diagnostics checks activity, session labels, installed
+clients, plan limits and local history. A refresh during a scan queues one
+follow-up usage check. The header reflects the oldest visible plan reading
+and flags missing limits. A token scan cannot advance the plan timestamp.
+
+Diagnostics shows the reported client version when available, the activity
+and plan sources, separate reading times and a brief reason for failed checks.
+The copied report excludes file paths, account identifiers and raw responses.
+
 ## Where readings come from
 
 - The first integration asks the command-line client for account usage.
-  If that check is unsupported or unavailable, the default profile can use
+  If an installation explicitly rejects the usage command as unsupported,
+  Pulse tries the next distinct installation. A confirmed sign-out ends the
+  lookup. During other failures the default profile can use
   matching desktop history less than 30 minutes old. Without either source,
   the panel reports that plan limits are unavailable. Pulse does not
   open Keychain, decrypt desktop credentials or refresh provider tokens.

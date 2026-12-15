@@ -17,8 +17,7 @@ final class UsageStore: ObservableObject {
     var refreshLabel: String {
         let active = activeAgentsProvider().compactMap { snapshots[$0] }
         if active.contains(where: { $0.windows.isEmpty }) {
-            if isRefreshing { return "Checking plan limits…" }
-            if lastRefreshAttemptedAt == nil { return "Not updated yet" }
+            if active.contains(where: { $0.fiveHour.message == "Loading…" }) { return "Checking plan limits…" }
             return active.allSatisfy { $0.windows.isEmpty } ? "Plan limits unavailable" : "Some limits unavailable"
         }
         return UsageWindowFormatter.lastUpdatedText(lastUpdated)
@@ -40,6 +39,7 @@ final class UsageStore: ObservableObject {
 
     private var refreshTask: Task<Void, Never>?
     private var refreshingAgents: Set<AgentKind> = []
+    @Published private(set) var manualPending = false
     private var pendingRefreshAgents: Set<AgentKind> = []
     private var preservedFailureCounts: [AgentKind: Int] = [:]
 
@@ -95,7 +95,10 @@ final class UsageStore: ObservableObject {
         agents requestedAgents: [AgentKind]? = nil
     ) async {
         guard !isRefreshing else {
-            if let requestedAgents {
+            if trigger == .manual {
+                manualPending = true
+                pendingRefreshAgents.formUnion(requestedAgents ?? activeAgentsProvider())
+            } else if let requestedAgents {
                 pendingRefreshAgents.formUnion(
                     requestedAgents.filter { !refreshingAgents.contains($0) }
                 )
@@ -143,9 +146,11 @@ final class UsageStore: ObservableObject {
         let pendingAgents = activeAgentsProvider().filter {
             pendingRefreshAgents.contains($0)
         }
+        let pendingTrigger: RefreshTrigger = manualPending ? .manual : .automatic
         pendingRefreshAgents = []
-        if !pendingAgents.isEmpty {
-            await refresh(agents: pendingAgents)
+        manualPending = false
+        if !pendingAgents.isEmpty && !sleeping {
+            await refresh(trigger: pendingTrigger, agents: pendingAgents)
         }
     }
 
