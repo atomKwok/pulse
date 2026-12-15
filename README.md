@@ -117,6 +117,15 @@ scripts/build-app-bundle
 open "dist/Pulse.app"
 ```
 
+Refresh the README screenshots. The script opens the real panel and settings
+with sample sessions and usage, captures only its own windows in light and
+dark, and writes lossless WebP files to `docs/screenshots`. It needs `cwebp`
+(`brew install webp`):
+
+```bash
+scripts/capture-screenshots
+```
+
 ## Documentation
 
 - [Session monitoring and migration](docs/session-monitoring.md)
