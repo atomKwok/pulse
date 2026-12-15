@@ -26,6 +26,7 @@ struct PulseSettingsView: View {
                         Label(name, systemImage: icons[name] ?? "gear")
                             .frame(maxWidth: .infinity, alignment: .leading).padding(9)
                             .background(Color.primary.opacity(tab == name ? 0.09 : 0), in: RoundedRectangle(cornerRadius: 9))
+                            .contentShape(Rectangle())
                     }.buttonStyle(.plain)
                 }
                 Spacer()
