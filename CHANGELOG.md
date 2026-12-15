@@ -13,6 +13,7 @@ Notable user-facing changes follow [Keep a Changelog](https://keepachangelog.com
 
 ### Changed
 
+- The app is now called Pulse and installs as `Pulse.app`, with a redrawn paper and green heartbeat icon. Settings carry over ([#118](https://github.com/martinbha/pulse/pull/118)).
 - Local session monitoring replaces hook setup and separate notification senders, with usage bars for the windows each account reports ([#100](https://github.com/martinbha/agent-pulse/pull/100)).
 - Session discovery accepts compatible database versions and custom profile directories ([#104](https://github.com/martinbha/agent-pulse/pull/104)).
 - Session log monitoring reads new entries incrementally and avoids relaying out unchanged lists ([#108](https://github.com/martinbha/agent-pulse/pull/108)).
