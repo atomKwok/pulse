@@ -69,6 +69,7 @@ enum UsageWindowFormatter {
             return nil
         case .missingAuth, .notLoggedIn:
             return "Not logged in"
+        case .limitsUnavailable: return "Plan limits unavailable"
         case .accessDenied:
             return "Keychain access denied"
         case .sessionExpired:
