@@ -315,8 +315,11 @@ actor SessionMonitor {
                 pending = pending ?? state
                 continue
             }
-            let time = (entry["timestamp"] as? String).flatMap {
-                try? Date($0, strategy: .iso8601).timeIntervalSince1970
+            // Older systems require the precision to match the input exactly.
+            let time = (entry["timestamp"] as? String).flatMap { stamp in
+                let date = (try? Date(stamp, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+                    ?? (try? Date(stamp, strategy: .iso8601))
+                return date?.timeIntervalSince1970
             }
             return (state == .idle ? state : pending ?? state, type == "turn_aborted" || type == "turn_failed", turn, time)
         }
