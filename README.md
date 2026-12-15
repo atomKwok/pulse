@@ -15,6 +15,27 @@ sign-ins. It needs no custom hooks or local server.
 > This project is unofficial and is not affiliated with, endorsed by, or
 > maintained by Anthropic or OpenAI.
 
+<table>
+  <tr>
+    <td width="50%" valign="top" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/panel-dark.webp">
+        <img src="docs/screenshots/panel.webp" width="400" alt="Pulse menu bar pills reading 24/68 and 12/41, with the dropdown showing Claude Code and Codex limits, three Claude sessions, and 30-day usage">
+      </picture>
+      <br>
+      <sub><b>Menu bar and dropdown</b>: limits, reset times and live sessions</sub>
+    </td>
+    <td width="50%" valign="top" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/usage-dark.webp">
+        <img src="docs/screenshots/usage.webp" width="400" alt="Pulse usage details with a daily cost trend, top models and projects, and a 90-day activity grid">
+      </picture>
+      <br>
+      <sub><b>Usage details</b>: daily trend, models, projects and activity</sub>
+    </td>
+  </tr>
+</table>
+
 ## What it shows
 
 - **Menu bar** shows the percentage consumed for each available limit. For
@@ -25,6 +46,13 @@ sign-ins. It needs no custom hooks or local server.
 - **Settings** controls visibility, colors, launch at login, the pinned panel
   shortcut, alerts, and project-name privacy. Diagnostics shows how each
   integration is working and when usage last succeeded.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-dark.webp">
+    <img src="docs/screenshots/settings.webp" width="560" alt="Pulse Settings on the Appearance tab, with pill previews, per-client colors and activity state colors">
+  </picture>
+</p>
 
 Usage is fetched from your existing Claude and Codex logins with no separate
 sign-in, and Claude Desktop auth state is read-only. See
