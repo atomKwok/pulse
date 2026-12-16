@@ -47,6 +47,7 @@ final class UsageStore: ObservableObject {
         probes: [AgentKind: any UsageProbing] = [
             .claude: ClaudeAccountUsage(),
             .codex: CodexUsageProbe(),
+            .gemini: GeminiUsageProbe(),
         ],
         activeAgentsProvider: @escaping @MainActor () -> [AgentKind] = {
             AgentKind.allCases

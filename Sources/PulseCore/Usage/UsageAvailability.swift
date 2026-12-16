@@ -43,7 +43,31 @@ enum UsageAvailabilityClassifier {
             return classifyClaude(agent: snapshot.agent, message: message)
         case .codex:
             return classifyCodex(agent: snapshot.agent, message: message)
+        case .gemini:
+            return classifyGemini(agent: snapshot.agent, message: message)
         }
+    }
+
+    private static func classifyGemini(agent: AgentKind, message: String) -> AgentUsageStatus {
+        let normalized = message.lowercased()
+
+        if normalized.contains("not installed or not on path") {
+            return AgentUsageStatus(agent: agent, availability: .notInstalled, message: message)
+        }
+        if normalized == "plan limits unavailable" {
+            return AgentUsageStatus(agent: agent, availability: .limitsUnavailable, message: message)
+        }
+        if normalized.hasPrefix("sign in to ")
+            || normalized.contains("not logged in")
+            || normalized.contains("please log in") {
+            return AgentUsageStatus(agent: agent, availability: .notLoggedIn, message: message)
+        }
+        if normalized.contains("session expired")
+            || normalized.contains("authentication failed") {
+            return AgentUsageStatus(agent: agent, availability: .sessionExpired, message: message)
+        }
+
+        return AgentUsageStatus(agent: agent, availability: .error(message), message: message)
     }
 
     private static func classifyClaude(agent: AgentKind, message: String) -> AgentUsageStatus {

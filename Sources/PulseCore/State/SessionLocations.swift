@@ -4,6 +4,8 @@ import SQLite3
 struct SessionLocations: Sendable {
     let claude: URL
     let codex: URL
+    let gemini: URL
+    let antigravityRoots: [URL]
     let profile: URL
     let customProfile: Bool
 
@@ -16,6 +18,26 @@ struct SessionLocations: Sendable {
         let custom = configured("CLAUDE_CONFIG_DIR")
         claude = custom ?? home.appendingPathComponent(".claude")
         codex = configured("CODEX_HOME") ?? home.appendingPathComponent(".codex")
+        let customGemini = configured("GEMINI_CLI_HOME")
+        if let customGemini {
+            gemini = customGemini.lastPathComponent == ".gemini"
+                ? customGemini
+                : customGemini.appendingPathComponent(".gemini")
+        } else {
+            gemini = home.appendingPathComponent(".gemini")
+        }
+        if customGemini != nil {
+            antigravityRoots = [
+                gemini.appendingPathComponent("antigravity"),
+                gemini.appendingPathComponent("antigravity-cli"),
+            ]
+        } else {
+            antigravityRoots = [
+                gemini.appendingPathComponent("antigravity"),
+                gemini.appendingPathComponent("antigravity-cli"),
+                home.appendingPathComponent("Library/Application Support/orca/agy-sessions"),
+            ]
+        }
         profile = (custom ?? home).appendingPathComponent(".claude.json")
         customProfile = custom != nil
     }

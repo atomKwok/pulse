@@ -181,9 +181,14 @@ final class StatusItemController: NSObject {
         }
         let pills = snapshots.map { snapshot in
             let usage = runtime.usageStore.snapshot(for: snapshot.agent)
+            let effectiveState = MenuBarPillBuilder.effectiveState(
+                agent: snapshot.agent,
+                state: snapshot.state,
+                hasUsage: !usage.windows.isEmpty
+            )
             return MenuBarPillBuilder.pill(
                 agent: snapshot.agent,
-                effectiveState: snapshot.state,
+                effectiveState: effectiveState,
                 fiveHour: usage.fiveHour.usedPercentage ?? (usage.weekly.usedPercentage == nil ? usage.additional.first { $0.kind == .individual }?.usedPercentage : nil),
                 weekly: usage.weekly.usedPercentage
             )

@@ -19,11 +19,19 @@ Pulse resumes monitoring without replaying alerts for existing work.
   from the catalog even when turn history is locked. Missing labels can also
   come from the most recent 4 MiB of the thread name index. Pulse checks
   writer ownership for active sessions where the client creates writer files.
+- The third integration reads Gemini CLI session logs (`session-*.json` and
+  `session-*.jsonl`) under `~/.gemini/tmp/<project>/chats` and Antigravity
+  session metadata and transcripts under `~/.gemini/antigravity`,
+  `~/.gemini/antigravity-cli`, and Orca-managed Antigravity session folders.
+  Project names come from `.project_root`, `~/.gemini/projects.json`,
+  non-hashed directory names, or Antigravity workspace metadata. Machines
+  without local session logs report the activity source as unavailable while
+  still displaying account limits when available.
 
-The app honors absolute `CLAUDE_CONFIG_DIR` and `CODEX_HOME` paths supplied
-to its process. Finder and login launches may have a different environment
-from your terminal. A custom profile does not borrow the default desktop
-account for usage.
+The app honors absolute `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, and
+`GEMINI_CLI_HOME` paths supplied to its process. Finder and login launches may
+have a different environment from your terminal. A custom profile does not
+borrow the default desktop account for usage.
 
 Client formats can change. Some sessions may be missing, especially short
 turns, remote sessions, and clients with history disabled. An abandoned turn

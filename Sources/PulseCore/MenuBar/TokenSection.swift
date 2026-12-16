@@ -29,11 +29,25 @@ struct TokenSection: View {
     @Binding var expanded: Bool
     var resize: () -> Void
     @AppStorage("usage.period") private var period: TokenPeriod = .month
-    @AppStorage("usage.agents") private var selection: ActiveAgentSelection = .both
+    @AppStorage("usage.agents") private var selection: ActiveAgentSelection = .all
     @AppStorage("usage.metric") private var metric: UsageMetric = .value
 
+    private var availableOptions: [ActiveAgentSelection] {
+        [.all] + agents.map { agent in
+            switch agent {
+            case .claude: .claude
+            case .codex: .codex
+            case .gemini: .gemini
+            }
+        }
+    }
+
+    private var effectiveSelection: ActiveAgentSelection {
+        availableOptions.contains(selection) ? selection : .all
+    }
+
     private var selected: [AgentKind] {
-        agents.count == 1 ? agents : selection.agents.filter(agents.contains)
+        agents.count == 1 ? agents : effectiveSelection.agents.filter(agents.contains)
     }
 
     private func readingHistory(_ agent: AgentKind) -> Bool {
@@ -46,16 +60,16 @@ struct TokenSection: View {
             result[agent] = snapshots[agent]?.tokenHistory
         }
         let report = TokenReport(histories: histories, period: period, metric: metric)
-        let palette = ChartColors(claude: appearance.color(for: .claude), codex: appearance.color(for: .codex))
+        let palette = ChartColors(appearance: appearance)
         VStack(spacing: 10) {
             HStack {
                 Text("Usage").pulseFont(size: 17)
                 Spacer()
                 if agents.count > 1 {
                     HStack(spacing: 1) {
-                        ForEach(ActiveAgentSelection.allCases) { option in
-                            filter(option.displayName, selected: option == selection,
-                                   dot: option == .both ? nil : appearance.color(for: option.agents[0])) {
+                        ForEach(availableOptions) { option in
+                            filter(option.displayName(activeCount: agents.count), selected: option == effectiveSelection,
+                                   dot: option == .all ? nil : appearance.color(for: option.agents[0])) {
                                 selection = option
                             }
                         }
@@ -164,8 +178,16 @@ struct TokenSection: View {
 }
 
 struct ChartColors {
-    let claude: Color
-    let codex: Color
+    let colors: [AgentKind: Color]
+
+    @MainActor
+    init(appearance: AppearanceSettings) {
+        self.colors = Dictionary(uniqueKeysWithValues: AgentKind.allCases.map { ($0, appearance.color(for: $0)) })
+    }
+
+    func color(for agent: AgentKind) -> Color {
+        colors[agent] ?? RGBColor.default(for: agent).color
+    }
 }
 
 extension View {

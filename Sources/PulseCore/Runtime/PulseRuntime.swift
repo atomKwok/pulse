@@ -84,6 +84,7 @@ final class PulseRuntime: NSObject, ObservableObject {
                 var readings: [AgentKind: [Session]] = [:]
                 if agents.contains(.claude) { readings[.claude] = await monitor.claude() }
                 if agents.contains(.codex) { readings[.codex] = await monitor.codex(force: force) }
+                if agents.contains(.gemini) { readings[.gemini] = await monitor.gemini() }
                 let health = await monitor.health(for: agents)
                 guard !Task.isCancelled else { return }
                 self?.health.update(health)
@@ -113,5 +114,13 @@ final class PulseRuntime: NSObject, ObservableObject {
         guard activeAgentSettings.setSelection(selection) else { return }
         startMonitoring()
         Task { await usageStore.refresh(agents: selection.agents) }
+    }
+
+    func setAgentEnabled(_ enabled: Bool, for agent: AgentKind) {
+        guard activeAgentSettings.setEnabled(enabled, for: agent) else { return }
+        startMonitoring()
+        if enabled {
+            Task { await usageStore.refresh(agents: [agent]) }
+        }
     }
 }

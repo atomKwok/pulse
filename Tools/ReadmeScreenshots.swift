@@ -11,9 +11,14 @@ private enum Sample {
     ]
 
     static func models(_ agent: AgentKind) -> [(String, Double)] {
-        agent == .claude
-            ? [("claude-opus-5-5", 0.55), ("claude-sonnet-5-5", 0.35), ("claude-haiku-5-5", 0.10)]
-            : [("gpt-6.2-sol", 0.7), ("gpt-6.1-terra", 0.3)]
+        switch agent {
+        case .claude:
+            return [("claude-opus-5-5", 0.55), ("claude-sonnet-5-5", 0.35), ("claude-haiku-5-5", 0.10)]
+        case .codex:
+            return [("gpt-6.2-sol", 0.7), ("gpt-6.1-terra", 0.3)]
+        case .gemini:
+            return [("gemini-4-neon", 0.6), ("gemini-3.8-flash", 0.4)]
+        }
     }
 
     static func sessions(_ agent: AgentKind, now: TimeInterval) -> [Session] {
@@ -34,6 +39,11 @@ private enum Sample {
                 Session(id: "x2", agent: .codex, project: "design-system", cli: false, state: .idle,
                         sessionName: "Audit color tokens", lastActivity: now - 3_600),
             ]
+        case .gemini:
+            return [
+                Session(id: "g1", agent: .gemini, project: "pulse", cli: true, state: .idle,
+                        sessionName: "Add Gemini quota support", lastActivity: now - 600),
+            ]
         }
     }
 }
@@ -44,14 +54,14 @@ private struct SampleUsage: UsageProbing {
     func fetch(trigger: RefreshTrigger) async -> AgentUsageSnapshot {
         let calendar = Calendar.current
         let now = Date()
-        var seed: UInt64 = agent == .claude ? 7 : 11
+        var seed: UInt64 = agent == .claude ? 7 : (agent == .codex ? 11 : 17)
         func noise() -> Double {
             seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Double(seed >> 33) / Double(UInt64(1) << 31)
         }
 
         var history = TokenHistory()
-        let scale = agent == .claude ? 1.0 : 0.45
+        let scale = agent == .claude ? 1.0 : (agent == .codex ? 0.45 : 0.35)
         for age in 0..<TokenHistory.days {
             let day = calendar.date(byAdding: .day, value: -age, to: now) ?? now
             let weekend = calendar.isDateInWeekend(day)
@@ -85,6 +95,14 @@ private struct SampleUsage: UsageProbing {
                 fiveHour: UsageWindow(kind: .fiveHour, usedPercentage: 12, resetsAt: now + 3 * 3_600 + 40 * 60),
                 weekly: UsageWindow(kind: .weekly, usedPercentage: 41, resetsAt: now + 5 * 86_400 + 2 * 3_600),
                 detail: "Plus",
+                source: .client,
+                tokenHistory: history)
+        case .gemini:
+            return AgentUsageSnapshot(
+                agent: .gemini,
+                fiveHour: UsageWindow(kind: .fiveHour, usedPercentage: 8, resetsAt: now + 4 * 3_600 + 10 * 60),
+                weekly: UsageWindow(kind: .weekly, usedPercentage: 21, resetsAt: now + 3 * 86_400 + 8 * 3_600),
+                detail: "Antigravity",
                 source: .client,
                 tokenHistory: history)
         }
@@ -227,11 +245,14 @@ struct ReadmeScreenshots {
         Task { @MainActor in
             let defaults = UserDefaults.standard
             defaults.set(TokenPeriod.month.rawValue, forKey: "usage.period")
-            defaults.set(ActiveAgentSelection.both.rawValue, forKey: "usage.agents")
+            defaults.set(ActiveAgentSelection.all.rawValue, forKey: "usage.agents")
             defaults.set(UsageMetric.value.rawValue, forKey: "usage.metric")
 
-            let usage = UsageStore(probes: [.claude: SampleUsage(agent: .claude), .codex: SampleUsage(agent: .codex)],
-                                   startRefreshLoop: false)
+            let usage = UsageStore(probes: [
+                .claude: SampleUsage(agent: .claude),
+                .codex: SampleUsage(agent: .codex),
+                .gemini: SampleUsage(agent: .gemini),
+            ], startRefreshLoop: false)
             await usage.refresh()
             let runtime = PulseRuntime(previewUsage: usage)
             let now = Date().timeIntervalSince1970

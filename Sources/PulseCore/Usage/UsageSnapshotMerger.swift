@@ -74,6 +74,10 @@ enum UsageSnapshotMerger {
         }
 
         if current.agent == .claude, message == "plan limits unavailable" { return true }
+        if current.agent == .gemini,
+           message.contains("timed out") || message == "account usage unavailable" {
+            return true
+        }
         guard current.agent == .claude, preservedFailureCount == 0 else {
             return false
         }

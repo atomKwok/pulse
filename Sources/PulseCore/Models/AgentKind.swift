@@ -3,6 +3,7 @@ import Foundation
 enum AgentKind: String, CaseIterable, Codable, Identifiable, Sendable {
     case claude
     case codex
+    case gemini
 
     var id: String { rawValue }
 
@@ -12,6 +13,8 @@ enum AgentKind: String, CaseIterable, Codable, Identifiable, Sendable {
             return "Claude Code"
         case .codex:
             return "Codex"
+        case .gemini:
+            return "Gemini"
         }
     }
 
@@ -21,6 +24,8 @@ enum AgentKind: String, CaseIterable, Codable, Identifiable, Sendable {
             return "C"
         case .codex:
             return "X"
+        case .gemini:
+            return "G"
         }
     }
 
@@ -31,6 +36,8 @@ enum AgentKind: String, CaseIterable, Codable, Identifiable, Sendable {
             return "Cl"
         case .codex:
             return "Cx"
+        case .gemini:
+            return "Ge"
         }
     }
 }

@@ -13,6 +13,9 @@ actor SessionMonitor {
     private var labels: SessionLabels
     private var lastScan = Date.distantPast
     private var records: [URL: (date: Date, record: ClaudeRecord)] = [:]
+    private var geminiRecords: [URL: (inode: ino_t, size: Int, date: Date, parsed: GeminiSessionParser.ParsedSession)] = [:]
+    private var antigravityTails: [URL: (inode: ino_t, size: Int, date: Date, tail: AntigravitySessionParser.TailMetadata?)] = [:]
+    private var geminiPaths: [String] = []
     private var writerChecks: [String: (turn: String?, checked: Date, owner: pid_t?)] = [:]
     private var missingWriters: [String: Date] = [:]
     private(set) var indexedSource = false
@@ -51,7 +54,12 @@ actor SessionMonitor {
 
     func health(for agents: Set<AgentKind>) -> [AgentKind: ActivitySource] {
         Dictionary(uniqueKeysWithValues: agents.map { agent in
-            let source: ActivitySource = agent == .claude ? .metadata : (indexedSource ? .index : .logs)
+            let source: ActivitySource
+            switch agent {
+            case .claude: source = .metadata
+            case .codex: source = indexedSource ? .index : .logs
+            case .gemini: source = .logs
+            }
             return (agent, disconnected.contains(agent) ? .unavailable : source)
         })
     }
@@ -61,14 +69,24 @@ actor SessionMonitor {
     func watchedPaths(for agents: Set<AgentKind>) -> Set<String> {
         var paths = Set<String>()
         if agents.contains(.claude) {
-            paths = metadataPaths.union([locations.claude.appendingPathComponent("sessions").path])
+            paths.formUnion(metadataPaths)
+            paths.insert(locations.claude.appendingPathComponent("sessions").path)
         }
-        guard agents.contains(.codex) else { return paths }
-        paths.insert(locations.codex.path)
-        paths.formUnion(index?.paths ?? [])
-        paths.formUnion(logPaths)
-        paths.insert(labels.file.path)
-        paths.formUnion(Self.logFolders(root: locations.codex, now: Date()).map(\.path))
+        if agents.contains(.codex) {
+            paths.insert(locations.codex.path)
+            paths.formUnion(index?.paths ?? [])
+            paths.formUnion(logPaths)
+            paths.insert(labels.file.path)
+            paths.formUnion(Self.logFolders(root: locations.codex, now: Date()).map(\.path))
+        }
+        if agents.contains(.gemini) {
+            paths.insert(locations.gemini.appendingPathComponent("tmp").path)
+            paths.insert(locations.gemini.appendingPathComponent("projects.json").path)
+            for root in locations.antigravityRoots {
+                paths.insert(root.path)
+            }
+            paths.formUnion(geminiPaths)
+        }
         return paths
     }
 
@@ -114,11 +132,143 @@ actor SessionMonitor {
 
     func invalidateCaches() {
         records.removeAll()
+        geminiRecords.removeAll()
+        antigravityTails.removeAll()
+        geminiPaths.removeAll()
         labels = SessionLabels(root: locations.codex)
         reader = RolloutReader()
         writerChecks.removeAll()
         previousStamp = []
         index = nil
+    }
+
+    func gemini(now: Date = Date()) -> [Session] {
+        var watched: [String] = []
+        var latest: [String: Session] = [:]
+        var hasReadableSource = false
+
+        // 1. Gemini CLI sessions under ~/.gemini/tmp/<project>/chats/session-*.json[l]
+        let tmpRoot = locations.gemini.appendingPathComponent("tmp")
+        if let projectDirs = try? FileManager.default.contentsOfDirectory(
+            at: tmpRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            hasReadableSource = true
+            let registry = GeminiSessionParser.projectMap(in: locations.gemini)
+            var seenFiles = Set<URL>()
+
+            for projectDir in projectDirs.sorted(by: { $0.path < $1.path }) {
+                guard let values = try? projectDir.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                      values.isDirectory == true, values.isSymbolicLink != true else { continue }
+                let chatsDir = projectDir.appendingPathComponent("chats")
+                guard let files = try? FileManager.default.contentsOfDirectory(
+                    at: chatsDir,
+                    includingPropertiesForKeys: [.contentModificationDateKey],
+                    options: [.skipsHiddenFiles]
+                ) else { continue }
+                if watched.count < 64 { watched.append(chatsDir.path) }
+                let project = GeminiSessionParser.projectName(for: projectDir, registry: registry)
+
+                for file in files.sorted(by: { $0.path < $1.path }) where GeminiSessionParser.isSessionFile(file) {
+                    guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          now.timeIntervalSince(modified) < 86400 else { continue }
+                    var info = stat()
+                    guard lstat(file.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+                          info.st_size <= 67_108_864 else { continue }
+                    seenFiles.insert(file)
+                    if watched.count < 64 { watched.append(file.path) }
+
+                    let size = Int(info.st_size)
+                    let parsed: GeminiSessionParser.ParsedSession
+                    if let cached = geminiRecords[file],
+                       cached.inode == info.st_ino,
+                       cached.size == size,
+                       cached.date == modified {
+                        parsed = cached.parsed
+                    } else if let data = try? Data(contentsOf: file),
+                              let decoded = GeminiSessionParser.parse(file: file, data: data) {
+                        geminiRecords[file] = (info.st_ino, size, modified, decoded)
+                        parsed = decoded
+                    } else {
+                        geminiRecords[file] = nil
+                        continue
+                    }
+
+                    let session = GeminiSessionParser.session(from: parsed, project: project, modified: modified, now: now)
+                    if let prior = latest[session.id], prior.lastActivity >= session.lastActivity { continue }
+                    latest[session.id] = session
+                }
+            }
+            geminiRecords = geminiRecords.filter { seenFiles.contains($0.key) }
+        } else {
+            geminiRecords.removeAll()
+        }
+
+        // 2. Antigravity sessions under ~/.gemini/antigravity*, orca/agy-sessions
+        let antigravity = AntigravitySessionParser.appDataDirectories(in: locations.antigravityRoots)
+        if antigravity.readableRoot {
+            hasReadableSource = true
+            var seenTranscripts = Set<URL>()
+
+            for appData in antigravity.directories {
+                let brainDir = appData.url.appendingPathComponent("brain")
+                guard let convDirs = try? FileManager.default.contentsOfDirectory(
+                    at: brainDir,
+                    includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                    options: [.skipsHiddenFiles]
+                ) else { continue }
+
+                var summaries: [String: AntigravitySessionParser.Summary]?
+                for convDir in convDirs.sorted(by: { $0.path < $1.path }) {
+                    let transcript = convDir.appendingPathComponent(".system_generated/logs/transcript.jsonl")
+                    guard let modified = try? transcript.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                          now.timeIntervalSince(modified) < 86400 else { continue }
+                    var info = stat()
+                    guard lstat(transcript.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
+                    seenTranscripts.insert(transcript)
+                    if watched.count < 64 { watched.append(transcript.path) }
+
+                    let size = Int(info.st_size)
+                    let tail: AntigravitySessionParser.TailMetadata?
+                    if let cached = antigravityTails[transcript],
+                       cached.inode == info.st_ino,
+                       cached.size == size,
+                       cached.date == modified {
+                        tail = cached.tail
+                    } else {
+                        tail = AntigravitySessionParser.tailMetadata(in: transcript)
+                        antigravityTails[transcript] = (info.st_ino, size, modified, tail)
+                    }
+
+                    if summaries == nil {
+                        summaries = AntigravitySessionParser.summaries(in: appData.url)
+                    }
+                    let convID = convDir.lastPathComponent
+                    let session = AntigravitySessionParser.session(
+                        id: convID,
+                        cli: appData.cli,
+                        tail: tail,
+                        summary: summaries?[convID],
+                        modified: modified,
+                        now: now
+                    )
+                    if let prior = latest[session.id], prior.lastActivity >= session.lastActivity { continue }
+                    latest[session.id] = session
+                }
+            }
+            antigravityTails = antigravityTails.filter { seenTranscripts.contains($0.key) }
+        } else {
+            antigravityTails.removeAll()
+        }
+
+        if hasReadableSource {
+            disconnected.remove(.gemini)
+        } else {
+            disconnected.insert(.gemini)
+        }
+        geminiPaths = watched
+        return Array(latest.values)
     }
 
     func codex(now: Date = Date(), force: Bool = false) -> [Session]? {

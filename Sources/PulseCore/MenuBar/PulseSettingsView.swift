@@ -37,10 +37,16 @@ struct PulseSettingsView: View {
                 Text(tab).pulseFont(size: 24)
                 switch tab {
                 case "General":
-                    Picker("Show in menu bar", selection: Binding(get: { activeAgentSettings.selection },
-                        set: { runtime.setActiveAgentSelection($0) })) {
-                        ForEach(ActiveAgentSelection.allCases) { Text($0.displayName).tag($0) }
-                    }.pickerStyle(.segmented)
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Show in menu bar").pulseFont(size: 15)
+                        ForEach(AgentKind.allCases) { agent in
+                            Toggle(agent.displayName, isOn: Binding(
+                                get: { activeAgentSettings.isActive(agent) },
+                                set: { runtime.setAgentEnabled($0, for: agent) }
+                            ))
+                            .disabled(!activeAgentSettings.canDisable(agent))
+                        }
+                    }
                     Divider()
                     Toggle("Launch at login", isOn: Binding(get: { LaunchAtLoginPresentation.isOn(login) }, set: { enabled in
                         do { login = try LaunchAtLoginService.live().setEnabled(enabled); issue = nil }

@@ -3,6 +3,7 @@ import Foundation
 /// Standard USD per million tokens, checked 2026-12-14.
 /// https://platform.claude.com/docs/en/about-claude/pricing
 /// https://developers.openai.com/api/docs/pricing/
+/// https://ai.google.dev/gemini-api/docs/pricing
 /// Apply thresholds to individual requests before aggregating periods.
 struct TokenPricing {
     let input: Double
@@ -36,6 +37,10 @@ struct TokenPricing {
         default: break
         }
 
+        if id.hasPrefix("gemini-") {
+            return geminiRates(for: id, prompt: prompt)
+        }
+
         let base: Self
         switch id {
         case "gpt-6.3-astra", "gpt-6.2-astra": base = Self(8, 40, 0.40, 10, 20)
@@ -47,6 +52,34 @@ struct TokenPricing {
         }
         guard prompt > 272_000 else { return base }
         return Self(base.input * 2, base.output * 1.5, base.read * 2, base.write * 2, base.longWrite * 2)
+    }
+
+    private static func geminiRates(for id: String, prompt: Int) -> Self? {
+        let normalized = id.replacingOccurrences(
+            of: #"-(none|low|medium|high|xhigh|max)$"#,
+            with: "",
+            options: .regularExpression
+        )
+        let base = normalized.replacingOccurrences(
+            of: #"-preview(-[0-9-]+)?$|-exp(-[0-9-]+)?$|-[0-9]{3}$"#,
+            with: "",
+            options: .regularExpression
+        )
+        switch base {
+        case "gemini-4-carbon": return Self(4, 20, 0.20, 4, 4)
+        case "gemini-4-neon": return Self(3, 15, 0.15, 3, 3)
+        case "gemini-4-hydrogen": return Self(1.50, 7.50, 0.075, 1.50, 1.50)
+        case "gemini-3.8-flash", "gemini-3.7-flash": return Self(0.75, 3.75, 0.075, 0.75, 0.75)
+        case "gemini-3.1-pro", "gemini-3-pro":
+            return prompt > 200_000 ? Self(4, 18, 0.40, 4, 4) : Self(2, 12, 0.20, 2, 2)
+        case "gemini-3-flash": return Self(0.50, 3, 0.05, 0.50, 0.50)
+        case "gemini-3.1-flash-lite": return Self(0.25, 1.50, 0.025, 0.25, 0.25)
+        case "gemini-2.5-pro":
+            return prompt > 200_000 ? Self(2.50, 15, 0.25, 2.50, 2.50) : Self(1.25, 10, 0.125, 1.25, 1.25)
+        case "gemini-2.5-flash": return Self(0.30, 2.50, 0.03, 0.30, 0.30)
+        case "gemini-2.5-flash-lite": return Self(0.10, 0.40, 0.01, 0.10, 0.10)
+        default: return nil
+        }
     }
 }
 

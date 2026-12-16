@@ -29,18 +29,25 @@ struct UsageTrend: View {
             HStack(alignment: .bottom, spacing: points.count > 40 ? 1 : 2) {
                 ForEach(points.indices, id: \.self) { index in
                     let point = points[index]
-                    let first = report.metric.amount(point.claude)
-                    let second = report.metric.amount(point.codex)
-                    let height = peak > 0 ? 44 * (first + second) / peak : 0
+                    let segments = AgentKind.allCases.map { agent in
+                        (agent: agent, amount: report.metric.amount(point[agent]))
+                    }
+                    let sum = segments.reduce(0.0) { $0 + $1.amount }
+                    let barHeight = sum > 0 ? max(peak > 0 ? 44 * sum / peak : 0, 3) : 2
                     VStack(spacing: 0) {
-                        if second > 0 { palette.codex }
-                        if first > 0 {
-                            palette.claude.frame(height: max(height, 3) * first / (first + second))
+                        if sum > 0 {
+                            ForEach(segments.reversed(), id: \.agent) { segment in
+                                if segment.amount > 0 {
+                                    palette.color(for: segment.agent)
+                                        .frame(height: barHeight * segment.amount / sum)
+                                }
+                            }
+                        } else {
+                            Color.primary.opacity(0.1)
                         }
-                        if first + second == 0 { Color.primary.opacity(0.1) }
                     }
                     .frame(maxWidth: .infinity)
-                    .frame(height: first + second > 0 ? max(height, 3) : 2)
+                    .frame(height: barHeight)
                     .clipShape(RoundedRectangle(cornerRadius: 2))
                     .opacity(hover == nil || hover == index ? 1 : 0.53)
                     .frame(height: 45, alignment: .bottom)
@@ -48,7 +55,7 @@ struct UsageTrend: View {
                     .onHover { over in
                         if over { hover = index } else if hover == index { hover = nil }
                     }
-                    .help("Claude · " + report.metric.label(point.claude) + "    Codex · " + report.metric.label(point.codex))
+                    .help(tooltip(for: point))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(report.axis(index) + " · " + report.metric.label(point.total))
                 }
@@ -70,6 +77,13 @@ struct UsageTrend: View {
             }.pulseFont(size: 10).foregroundStyle(.secondary)
         }.chartSurface()
     }
+
+    private func tooltip(for point: TokenSplit) -> String {
+        report.agents.map { agent in
+            let name = agent == .claude ? "Claude" : agent.displayName
+            return name + " · " + report.metric.label(point[agent])
+        }.joined(separator: "    ")
+    }
 }
 
 struct UsageRanking: View {
@@ -90,11 +104,13 @@ struct UsageRanking: View {
             ForEach(rows, id: \.key) { row in
                 HStack(spacing: 5) {
                     Text(row.key).truncationMode(.tail).frame(maxWidth: .infinity, alignment: .leading)
-                    let first = report.metric.amount(row.value.claude)
-                    let second = report.metric.amount(row.value.codex)
                     HStack(spacing: 0) {
-                        if first > 0 { palette.claude.frame(width: 37 * first / peak) }
-                        if second > 0 { palette.codex.frame(width: 37 * second / peak) }
+                        ForEach(AgentKind.allCases) { agent in
+                            let amount = report.metric.amount(row.value[agent])
+                            if amount > 0 && peak > 0 {
+                                palette.color(for: agent).frame(width: 37 * amount / peak)
+                            }
+                        }
                     }
                     .clipShape(Capsule())
                     .frame(width: 37, height: 5, alignment: .leading)

@@ -33,13 +33,19 @@ The copied report excludes file paths, account identifiers and raw responses.
   and limits. It identifies the common windows by duration. A recent timestamped
   log reading can supply usage during temporary failures. Older clients without
   duration metadata use the legacy slot order.
+- The third integration runs `agy usage --json` to read five-hour, weekly, and
+  optional third-party quota buckets with reset times using Antigravity's
+  existing sign-in. On machines with only Gemini CLI installed, plan limits
+  report as unavailable while local session monitoring and token history remain
+  available.
 
 ## Local token usage
 
-The **Usage** dashboard combines enabled clients. Choose Both or one client
-and select Today, Yesterday, 7D, 30D or 90D. The longer periods include today
-and the preceding six, 29 or 89 local calendar dates. The dashboard remembers
-the selection. These filters never hide the clients’ plan limits or sessions.
+The **Usage** dashboard combines enabled clients. Choose All (or Both when two
+clients are enabled) or one client and select Today, Yesterday, 7D, 30D or 90D.
+The longer periods include today and the preceding six, 29 or 89 local calendar
+dates. The dashboard remembers the selection. These filters never hide the
+clients’ plan limits or sessions.
 
 Click **API value** or **Tokens** to switch the chart and rankings. The trend
 shows hours for single days and days for longer periods. Each color shows the
@@ -53,13 +59,16 @@ today. Each square represents one day. Dates outside the selection are dimmed.
 Active days require recorded tokens. Busiest day follows the selected
 measure. Daily average includes days with zero activity.
 
-The reader uses local project logs under `~/.claude/projects` and session logs
-under `~/.codex/sessions` and `~/.codex/archived_sessions`, respecting the
-configured profile directories. It streams both plain JSONL and compressed
-JSONL archives in memory. During the first scan, account limits can appear
-before the dashboard finishes loading. A partial history warning means at
-least one archive could not be read completely. The reader skips that archive
-until a subsequent successful scan.
+The reader uses local project logs under `~/.claude/projects`, session logs
+under `~/.codex/sessions` and `~/.codex/archived_sessions`, Gemini CLI chat
+logs under `~/.gemini/tmp/<project>/chats`, and Antigravity session transcripts
+under `~/.gemini/antigravity`, `~/.gemini/antigravity-cli`, and Orca-managed
+Antigravity session folders, respecting the configured profile directories. It
+streams plain JSONL, compressed JSONL archives, and Gemini session JSON files
+in memory. During the first scan, account limits can appear
+before the dashboard finishes loading. A partial history warning means at least
+one archive could not be read completely. The reader skips that archive until a
+subsequent successful scan.
 
 It merges repeated response blocks and uses
 per-response counters where available. On older cumulative logs it counts
@@ -78,8 +87,9 @@ recorded tokens would cost at standard API list prices in USD. It does not
 measure subscription charges, savings, or remaining plan capacity.
 
 The estimate uses a bundled rate table dated December 14, 2026, from the
-[Claude pricing table](https://platform.claude.com/docs/en/about-claude/pricing)
-and [OpenAI API pricing](https://developers.openai.com/api/docs/pricing/).
+[Claude pricing table](https://platform.claude.com/docs/en/about-claude/pricing),
+[OpenAI API pricing](https://developers.openai.com/api/docs/pricing/), and
+[Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing).
 Rates are applied per deduplicated response before adding up the period.
 Input, output, cache reads and cache writes use separate rates. Long-context
 thresholds apply per request. Cache writes use the shorter retention rate

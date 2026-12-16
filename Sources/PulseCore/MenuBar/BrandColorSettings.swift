@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Color wells for the Claude and Codex brand accents, each with a
+/// Color wells for each agent's brand accent, each with a
 /// reset-to-default. Status colors are intentionally not customizable.
 struct BrandColorSettings: View {
     @ObservedObject var appearance: AppearanceSettings

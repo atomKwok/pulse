@@ -54,6 +54,10 @@ struct AgentStatusRow: View {
                     Text("Sign in to Claude Code to see plan limits.")
                         .foregroundStyle(.secondary)
                         .help("Run claude auth login in Terminal, then refresh usage.")
+                } else if snapshot.agent == .gemini && availability == .notLoggedIn {
+                    Text("Sign in to Gemini to see plan limits.")
+                        .foregroundStyle(.secondary)
+                        .help("Run agy login in Terminal, then refresh usage.")
                 } else {
                     Text(UsageWindowFormatter.availabilityMessage(availability) ?? "Checking usage…")
                         .foregroundStyle(.secondary).lineLimit(2)

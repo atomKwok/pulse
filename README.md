@@ -6,14 +6,14 @@
 </h1>
 
 Pulse is a macOS menu bar utility that shows both the **live work status**
-and the **current usage** of local AI coding agents such as Claude Code and
-Codex.
+and the **current usage** of local AI coding agents such as Claude Code,
+Codex, and Gemini.
 
 The app watches local session records and reads account limits using existing
 sign-ins. It needs no custom hooks or local server.
 
 > This project is unofficial and is not affiliated with, endorsed by, or
-> maintained by Anthropic or OpenAI.
+> maintained by Anthropic, OpenAI, or Google.
 
 <table>
   <tr>
@@ -54,10 +54,11 @@ sign-ins. It needs no custom hooks or local server.
   </picture>
 </p>
 
-Plan limits come from the signed-in Claude and Codex clients or recent local
-usage history, with no separate sign-in. Pulse never reads Keychain or manages
-provider credentials. See [docs/usage-tracking.md](docs/usage-tracking.md) for
-the sources and privacy details.
+Plan limits come from the signed-in Claude, Codex, and Gemini (Antigravity)
+clients or recent local usage history, with no separate sign-in. Pulse never
+reads Keychain or manages provider credentials. See
+[docs/usage-tracking.md](docs/usage-tracking.md) for the sources and privacy
+details.
 
 ## Install from source
 

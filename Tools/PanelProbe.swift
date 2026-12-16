@@ -48,8 +48,11 @@ struct PanelProbe {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
         Task { @MainActor in
-            let usage = UsageStore(probes: [.claude: SampleUsage(agent: .claude), .codex: SampleUsage(agent: .codex)],
-                                   startRefreshLoop: false)
+            let usage = UsageStore(probes: [
+                .claude: SampleUsage(agent: .claude),
+                .codex: SampleUsage(agent: .codex),
+                .gemini: SampleUsage(agent: .gemini),
+            ], startRefreshLoop: false)
             await usage.refresh()
             let runtime = PulseRuntime(previewUsage: usage)
             for agent in AgentKind.allCases {

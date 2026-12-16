@@ -20,14 +20,34 @@ enum UsageMetric: String, Sendable {
 struct TokenSplit: Equatable {
     var claude = LocalTokenUsage()
     var codex = LocalTokenUsage()
+    var gemini = LocalTokenUsage()
+
+    subscript(_ agent: AgentKind) -> LocalTokenUsage {
+        get {
+            switch agent {
+            case .claude: claude
+            case .codex: codex
+            case .gemini: gemini
+            }
+        }
+        set {
+            switch agent {
+            case .claude: claude = newValue
+            case .codex: codex = newValue
+            case .gemini: gemini = newValue
+            }
+        }
+    }
 
     mutating func add(_ usage: LocalTokenUsage, for agent: AgentKind) {
-        if agent == .claude { claude.add(usage) } else { codex.add(usage) }
+        self[agent].add(usage)
     }
 
     var total: LocalTokenUsage {
-        var combined = claude
-        combined.add(codex)
+        var combined = LocalTokenUsage()
+        for agent in AgentKind.allCases {
+            combined.add(self[agent])
+        }
         return combined
     }
 }
@@ -36,6 +56,7 @@ struct TokenReport {
     let period: TokenPeriod
     let metric: UsageMetric
     let today: Date
+    let agents: [AgentKind]
     var total = TokenSplit()
     var days: [Int: TokenSplit] = [:]
     var hours: [Int: TokenSplit] = [:]
@@ -45,6 +66,8 @@ struct TokenReport {
     init(histories: [AgentKind: TokenHistory], period: TokenPeriod, metric: UsageMetric, now: Date = Date()) {
         self.period = period
         self.metric = metric
+        let present = AgentKind.allCases.filter { histories[$0] != nil }
+        self.agents = present.isEmpty ? AgentKind.allCases : present
         let calendar = Calendar.current
         today = calendar.startOfDay(for: now)
         // Providers refresh independently and may straddle local midnight.

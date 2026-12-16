@@ -29,6 +29,8 @@ final class AgentAppLauncher: ObservableObject {
             return ["com.anthropic.claudefordesktop"]
         case .codex:
             return ["com.openai.codex", "com.openai.chat"]
+        case .gemini:
+            return ["com.google.antigravity"]
         }
     }
 

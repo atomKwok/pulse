@@ -59,6 +59,17 @@ struct TokenHistory: Sendable, Equatable {
                 return (["GPT-" + version] + parts.dropFirst().map { $0.capitalized }).joined(separator: " ")
             }
         }
+        if name.hasPrefix("gemini-") {
+            let trimmed = name.replacingOccurrences(
+                of: #"-(none|low|medium|high|xhigh|max)$"#,
+                with: "",
+                options: .regularExpression
+            )
+            let parts = trimmed.dropFirst(7).split(separator: "-")
+            if !parts.isEmpty {
+                return (["Gemini"] + parts.map { $0.first?.isNumber == true ? String($0) : $0.capitalized }).joined(separator: " ")
+            }
+        }
         return name
     }
 }

@@ -28,6 +28,10 @@ enum MenuBarPillBuilder {
         return values.isEmpty ? "--" : values.joined(separator: "/")
     }
 
+    static func effectiveState(agent: AgentKind, state: AgentState, hasUsage: Bool) -> AgentState {
+        agent == .gemini && state == .unknown && hasUsage ? .idle : state
+    }
+
     static func pill(
         agent: AgentKind,
         effectiveState: AgentState,
