@@ -36,4 +36,23 @@ import Testing
         #expect(pill.label == "Cx")
         #expect(pill.usageText == "--")
     }
+
+    @Test func geminiPillUsesGeminiLabelAndSlashFormat() {
+        let pill = MenuBarPillBuilder.pill(agent: .gemini, effectiveState: .working, fiveHour: 10.4, weekly: 24.8)
+
+        #expect(pill.label == "Ge")
+        #expect(pill.usageText == "10/24")
+        #expect(pill.state == .working)
+
+        let weeklyOnly = MenuBarPillBuilder.pill(agent: .gemini, effectiveState: .idle, fiveHour: nil, weekly: 24.8)
+        #expect(weeklyOnly.usageText == "24")
+    }
+
+    @Test func geminiPillUsesBrandColorWhenUsageAvailableWithoutLocalSessions() {
+        #expect(MenuBarPillBuilder.effectiveState(agent: .gemini, state: .unknown, hasUsage: true) == .idle)
+        #expect(MenuBarPillBuilder.effectiveState(agent: .gemini, state: .working, hasUsage: true) == .working)
+        #expect(MenuBarPillBuilder.effectiveState(agent: .gemini, state: .waiting, hasUsage: true) == .waiting)
+        #expect(MenuBarPillBuilder.effectiveState(agent: .gemini, state: .unknown, hasUsage: false) == .unknown)
+        #expect(MenuBarPillBuilder.effectiveState(agent: .claude, state: .unknown, hasUsage: true) == .unknown)
+    }
 }

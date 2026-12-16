@@ -26,10 +26,11 @@ import Testing
         #expect(RGBColor(hex: "#1A2B3C")?.hex == "#1A2B3C")
         #expect(RGBColor.claudeDefault.hex == "#D97757")
         #expect(RGBColor.codexDefault.hex == "#00B6EF")
+        #expect(RGBColor.geminiDefault.hex == "#A64AC9")
     }
 
     @Test func idlePillsUseTheSelectedAccent() {
-        for accent in [RGBColor.claudeDefault, RGBColor.codexDefault, RGBColor(hex: "#123456")!] {
+        for accent in [RGBColor.claudeDefault, RGBColor.codexDefault, RGBColor.geminiDefault, RGBColor(hex: "#123456")!] {
             #expect(PulseColors.pillStatusFill(for: .idle, brand: accent.color) == accent.color)
         }
     }
@@ -37,6 +38,7 @@ import Testing
     @Test func defaultsMatchBrandColors() {
         #expect(RGBColor.default(for: .claude) == .claudeDefault)
         #expect(RGBColor.default(for: .codex) == .codexDefault)
+        #expect(RGBColor.default(for: .gemini) == .geminiDefault)
     }
 }
 

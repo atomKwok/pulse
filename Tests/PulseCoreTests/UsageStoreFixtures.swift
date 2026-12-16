@@ -87,9 +87,8 @@ enum UsageStoreFixtures {
     static func makeStore(
         claude: [AgentUsageSnapshot],
         codex: [AgentUsageSnapshot],
-        activeAgentsProvider: @escaping @MainActor () -> [AgentKind] = {
-            AgentKind.allCases
-        },
+        gemini: [AgentUsageSnapshot]? = nil,
+        activeAgentsProvider: (@MainActor () -> [AgentKind])? = nil,
         claudeFetchDelayNanoseconds: UInt64 = 0,
         codexFetchDelayNanoseconds: UInt64 = 0
     ) -> (store: UsageStore, claudeProbe: FakeUsageProbe, codexProbe: FakeUsageProbe) {
@@ -101,9 +100,14 @@ enum UsageStoreFixtures {
             codex,
             fetchDelayNanoseconds: codexFetchDelayNanoseconds
         )
+        var probes: [AgentKind: any UsageProbing] = [.claude: claudeProbe, .codex: codexProbe]
+        if let gemini {
+            probes[.gemini] = FakeUsageProbe(gemini)
+        }
+        let defaultAgents: [AgentKind] = gemini == nil ? [.claude, .codex] : AgentKind.allCases
         let store = UsageStore(
-            probes: [.claude: claudeProbe, .codex: codexProbe],
-            activeAgentsProvider: activeAgentsProvider,
+            probes: probes,
+            activeAgentsProvider: activeAgentsProvider ?? { defaultAgents },
             startRefreshLoop: false
         )
         return (store, claudeProbe, codexProbe)

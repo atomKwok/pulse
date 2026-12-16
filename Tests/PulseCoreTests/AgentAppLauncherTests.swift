@@ -14,6 +14,10 @@ import Testing
         #expect(AgentAppLauncher.bundleIDCandidates(for: .codex) == ["com.openai.codex", "com.openai.chat"])
     }
 
+    @Test func geminiUsesAntigravityBundleID() {
+        #expect(AgentAppLauncher.bundleIDCandidates(for: .gemini) == ["com.google.antigravity"])
+    }
+
     @Test func stopsAtFirstCandidateThatOpens() async {
         var openedBundleIDs: [String] = []
         let launcher = AgentAppLauncher(openApp: { bundleID in
